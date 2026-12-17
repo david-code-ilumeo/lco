@@ -62,21 +62,21 @@ export function analyzeContext(state: ConversationState): ContextSignal[] {
         signals.push({
             type: 'threshold',
             severity: 'critical',
-            message: 'Context is nearly full. Start a new chat to avoid degraded responses.',
+            message: 'O contexto está quase cheio. Inicie um novo chat para evitar respostas degradadas.',
             dismissible: false,
         });
     } else if (contextPct >= CONTEXT_THRESHOLD_WARNING) {
         signals.push({
             type: 'threshold',
             severity: 'warning',
-            message: 'Context is 75% full. Consider starting a new conversation.',
+            message: 'O contexto está 75% cheio. Considere iniciar uma nova conversa.',
             dismissible: true,
         });
     } else if (contextPct >= CONTEXT_THRESHOLD_INFO) {
         signals.push({
             type: 'threshold',
             severity: 'info',
-            message: 'Context is 60% full. Responses may start losing earlier details.',
+            message: 'O contexto está 60% cheio. As respostas podem começar a perder detalhes anteriores.',
             dismissible: true,
         });
     }
@@ -88,7 +88,7 @@ export function analyzeContext(state: ConversationState): ContextSignal[] {
         signals.push({
             type: 'growth_warning',
             severity: 'warning',
-            message: `Context is filling fast. You will likely hit the limit in ~${remaining} more message${remaining === 1 ? '' : 's'}.`,
+            message: `O contexto está enchendo rápido. Você deve atingir o limite em ~${remaining} mensage${remaining === 1 ? 'm' : 'ns'}.`,
             dismissible: true,
         });
     }
@@ -98,7 +98,7 @@ export function analyzeContext(state: ConversationState): ContextSignal[] {
         signals.push({
             type: 'stale_conversation',
             severity: 'info',
-            message: 'Long conversation detected. Starting fresh often gives better results.',
+            message: 'Conversa longa detectada. Começar do zero costuma gerar melhores resultados.',
             dismissible: true,
         });
     }
@@ -112,7 +112,7 @@ export function analyzeContext(state: ConversationState): ContextSignal[] {
             signals.push({
                 type: 'project_hint',
                 severity: 'info',
-                message: 'Working on something ongoing? A Claude Project keeps your context organized across sessions.',
+                message: 'Trabalhando em algo contínuo? Um Projeto do Claude mantém seu contexto organizado entre sessões.',
                 dismissible: true,
             });
         }

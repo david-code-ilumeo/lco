@@ -5,7 +5,8 @@
 import { Tiktoken } from 'js-tiktoken/lite';
 import claudeJson from '@anthropic-ai/tokenizer/claude.json';
 import type { BackgroundMessage, TabState, SessionCost } from '../lib/message-types';
-import { calculateCost } from '../lib/pricing';
+import { calculateCost, setCustomPricing, CUSTOM_PRICING_STORAGE_KEY } from '../lib/pricing';
+import type { ModelPricing } from '../lib/pricing';
 import {
     setStorage,
     getConversation,
@@ -20,6 +21,8 @@ import {
     appendUsageBudgetSnapshot,
     getUsageBudgetSnapshots,
     clearUsageBudgetSnapshots,
+    recordWindowLedgerTurn,
+    appendUsageTurnLog,
     todayDateString,
     isoWeekId,
     RETENTION_DAYS,
@@ -119,6 +122,8 @@ async function writeTabState(
   inputTokens: number,
   outputTokens: number,
   stopReason: string | null,
+  cacheCreationInputTokens?: number,
+  cacheReadInputTokens?: number,
 ): Promise<{ tabState: TabState; sessionCost: SessionCost }> {
   const stateKey = tabStateKey(tabId);
   const costKey = sessionCostKey(tabId);
@@ -139,12 +144,20 @@ async function writeTabState(
     model,
     inputTokens,
     outputTokens,
+    ...(cacheCreationInputTokens ? { cacheCreationInputTokens } : {}),
+    ...(cacheReadInputTokens ? { cacheReadInputTokens } : {}),
     stopReason,
     updatedAt: now,
   };
 
   // Only accumulate session totals on STREAM_COMPLETE — not on every 200ms TOKEN_BATCH flush.
-  const thisCost = isComplete ? calculateCost(inputTokens, outputTokens, model) : null;
+  const thisCost = isComplete
+    ? calculateCost(inputTokens, outputTokens, model, {
+        cacheCreationInputTokens,
+        cacheReadInputTokens,
+        applyLongContextTier: true,
+      })
+    : null;
   const newCost: SessionCost = isComplete
     ? {
         totalInputTokens: prev.totalInputTokens + inputTokens,
@@ -231,6 +244,20 @@ export default defineBackground({
     // Initialize conversation store with chrome.storage.local as the backing storage.
     setStorage(browser.storage.local as any);
 
+    // Hydrate user custom pricing overrides and keep them in sync.
+    browser.storage.local.get(CUSTOM_PRICING_STORAGE_KEY).then((data) => {
+      const raw = data[CUSTOM_PRICING_STORAGE_KEY];
+      if (raw && typeof raw === 'object') {
+        setCustomPricing(raw as Record<string, ModelPricing>);
+      }
+    }).catch(() => {});
+    browser.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes[CUSTOM_PRICING_STORAGE_KEY]) {
+        const next = changes[CUSTOM_PRICING_STORAGE_KEY].newValue;
+        setCustomPricing(next && typeof next === 'object' ? next as Record<string, ModelPricing> : {});
+      }
+    });
+
     // Handle all incoming messages from Room 2 (content scripts)
     // Note: return true inside any branch that uses sendResponse asynchronously.
     browser.runtime.onMessage.addListener((message: BackgroundMessage, sender, sendResponse) => {
@@ -274,6 +301,8 @@ export default defineBackground({
           message.inputTokens,
           message.outputTokens,
           message.stopReason,
+          message.cacheCreationInputTokens,
+          message.cacheReadInputTokens,
         )
           .then(({ tabState, sessionCost }) => sendResponse({ ok: true, tabState, sessionCost }))
           .catch((err) => {
@@ -295,11 +324,16 @@ export default defineBackground({
         recordTurn(message.organizationId, message.conversationId, {
           inputTokens: message.inputTokens,
           outputTokens: message.outputTokens,
+          ...(message.thinkingTokens ? { thinkingTokens: message.thinkingTokens } : {}),
+          ...(message.toolTokens ? { toolTokens: message.toolTokens } : {}),
+          ...(message.cacheCreationInputTokens ? { cacheCreationInputTokens: message.cacheCreationInputTokens } : {}),
+          ...(message.cacheReadInputTokens ? { cacheReadInputTokens: message.cacheReadInputTokens } : {}),
           model: message.model,
           contextPct: message.contextPct,
           cost: message.cost,
           completedAt: Date.now(),
           deltaUtilization: message.deltaUtilization,
+          deltaWeeklyUtilization: message.deltaWeeklyUtilization ?? null,
         }, message.topicHint)
           .then(async () => {
             // Track the active conversation and org for this tab so tab-close can finalize it.
@@ -311,26 +345,79 @@ export default defineBackground({
             }
 
             // Append to the per-account delta log for the Token Economics agent.
-            // Only records with a valid positive delta are stored. Null deltas
-            // (first load, session reset, fetch failure) are dropped here.
-            //
-            // Awaited before sendResponse: MV3 service workers can terminate once
-            // the message channel closes (after sendResponse). A fire-and-forget
-            // appendUsageDelta would be silently dropped if the worker idles first.
-            if (message.deltaUtilization !== null && message.deltaUtilization > 0) {
+            const hasSessionDelta = message.deltaUtilization !== null && message.deltaUtilization > 0;
+            const hasWeeklyDelta = typeof message.deltaWeeklyUtilization === 'number' && message.deltaWeeklyUtilization > 0;
+            if (hasSessionDelta || hasWeeklyDelta) {
               try {
                 await appendUsageDelta(message.organizationId, {
                   conversationId: message.conversationId,
                   model: message.model,
                   inputTokens: message.inputTokens,
                   outputTokens: message.outputTokens,
-                  deltaUtilization: message.deltaUtilization,
+                  ...(message.thinkingTokens ? { thinkingTokens: message.thinkingTokens } : {}),
+                  ...(message.toolTokens ? { toolTokens: message.toolTokens } : {}),
+                  ...(message.cacheCreationInputTokens ? { cacheCreationInputTokens: message.cacheCreationInputTokens } : {}),
+                  ...(message.cacheReadInputTokens ? { cacheReadInputTokens: message.cacheReadInputTokens } : {}),
+                  deltaUtilization: hasSessionDelta ? (message.deltaUtilization as number) : 0,
+                  deltaWeeklyUtilization: message.deltaWeeklyUtilization ?? null,
                   cost: message.cost,
                   timestamp: Date.now(),
                 });
               } catch (err) {
                 console.error('[LCO-ERROR] Failed to append usage delta:', err);
               }
+            }
+
+            // Record into cumulative 5-hour and 7-day window ledgers for cap calibration.
+            if (message.fiveHourResetsAt || message.sevenDayResetsAt) {
+              try {
+                await recordWindowLedgerTurn(message.organizationId, {
+                  model: message.model,
+                  inputTokens: message.inputTokens,
+                  outputTokens: message.outputTokens,
+                  thinkingTokens: message.thinkingTokens,
+                  toolTokens: message.toolTokens,
+                  cacheCreationInputTokens: message.cacheCreationInputTokens,
+                  cacheReadInputTokens: message.cacheReadInputTokens,
+                  costUsd: message.cost,
+                  fiveHourResetsAt: message.fiveHourResetsAt,
+                  fiveHourUtilization: message.fiveHourUtilization,
+                  fiveHourDelta: message.deltaUtilization,
+                  sevenDayResetsAt: message.sevenDayResetsAt,
+                  sevenDayUtilization: message.sevenDayUtilization,
+                  sevenDayDelta: message.deltaWeeklyUtilization ?? null,
+                });
+              } catch (err) {
+                console.error('[LCO-ERROR] Failed to update window token ledger:', err);
+              }
+            }
+
+            // Append full per-turn snapshot (tokens + before/after 5h & 7d %) for history & CSV/JSON export.
+            try {
+              await appendUsageTurnLog(message.organizationId, {
+                timestamp: Date.now(),
+                conversationId: message.conversationId,
+                model: message.model,
+                inputTokens: message.inputTokens,
+                outputTokens: message.outputTokens,
+                thinkingTokens: message.thinkingTokens ?? 0,
+                toolTokens: message.toolTokens ?? 0,
+                cacheCreationInputTokens: message.cacheCreationInputTokens ?? 0,
+                cacheReadInputTokens: message.cacheReadInputTokens ?? 0,
+                hasExactInputTokens: message.hasExactInputTokens === true,
+                hasExactOutputTokens: message.hasExactOutputTokens === true,
+                costUsd: message.cost,
+                fiveHourPctBefore: message.fiveHourUtilizationBefore ?? null,
+                fiveHourPctAfter: message.fiveHourUtilization ?? null,
+                fiveHourDeltaPct: message.deltaUtilization,
+                fiveHourResetsAt: message.fiveHourResetsAt ?? null,
+                sevenDayPctBefore: message.sevenDayUtilizationBefore ?? null,
+                sevenDayPctAfter: message.sevenDayUtilization ?? null,
+                sevenDayDeltaPct: message.deltaWeeklyUtilization ?? null,
+                sevenDayResetsAt: message.sevenDayResetsAt ?? null,
+              });
+            } catch (err) {
+              console.error('[LCO-ERROR] Failed to append usage turn log:', err);
             }
 
             sendResponse({ ok: true });
@@ -344,6 +431,10 @@ export default defineBackground({
 
       // Mark a conversation as finalized (user navigated to a different chat or closed the tab).
       if (message.type === 'FINALIZE_CONVERSATION') {
+        if (!message.organizationId) {
+          sendResponse({ ok: false });
+          return true;
+        }
         finalizeConversation(message.organizationId, message.conversationId)
           .then(() => sendResponse({ ok: true }))
           .catch((err) => {
@@ -355,6 +446,10 @@ export default defineBackground({
 
       // Fetch a conversation record for the "Start fresh" flow.
       if (message.type === 'GET_CONVERSATION') {
+        if (!message.organizationId) {
+          sendResponse(null);
+          return true;
+        }
         getConversation(message.organizationId, message.conversationId)
           .then((conv) => sendResponse(conv))
           .catch((err) => {

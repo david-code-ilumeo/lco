@@ -14,7 +14,7 @@
 //
 // Callers: entrypoints/sidepanel/App.tsx (sole consumer).
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
     getDailySummary,
     computeDailySummary,
@@ -23,13 +23,23 @@ import {
     getUsageLimits,
     getUsageDeltas,
     getUsageBudgetSnapshots,
+    getWindowTokenLedger,
+    getUsageTurnLog,
     todayDateString,
+    extractConversationId,
     type DailySummary,
     type ConversationRecord,
+    type WindowTokenLedger,
+    type TurnUsageLogEntry,
 } from '../../../lib/conversation-store';
 import { computeHealthScore, computeGrowthRate, type HealthScore } from '../../../lib/health-score';
 import { computeUsageBudget } from '../../../lib/usage-budget';
-import { computeTokenEconomics, type TokenEconomicsResult } from '../../../lib/token-economics';
+import {
+    computeTokenEconomics,
+    estimateWindowTokenCapacity,
+    type TokenEconomicsResult,
+    type DualWindowCapEstimate,
+} from '../../../lib/token-economics';
 import { computeWeeklyEta, type WeeklyEta } from '../../../lib/weekly-cap-eta';
 import {
     projectMonthEnd,
@@ -39,6 +49,7 @@ import {
     type TopSpender,
 } from '../../../lib/spend-trajectory';
 import type { UsageBudgetResult } from '../../../lib/message-types';
+import { calculateCost } from '../../../lib/pricing';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -115,6 +126,15 @@ export interface DashboardData {
      */
     tokenEconomics: TokenEconomicsResult | null;
     /**
+     * Calibrated token capacity estimates for the 5-hour session and 7-day weekly caps.
+     * Session tier only (Pro/Max). Null on credit/unsupported tiers or when off claude.ai.
+     */
+    windowCapEstimate: DualWindowCapEstimate | null;
+    /** Full 5h/7d window ledger (active + archived cycles) for history display & export. */
+    windowLedger: WindowTokenLedger | null;
+    /** Per-turn log with before/after 5h & 7d % and token breakdown for CSV/JSON export. */
+    usageTurnLog: TurnUsageLogEntry[];
+    /**
      * Projected time-to-100% for the weekly usage cap.
      * Null until MIN_SNAPSHOTS_FOR_ETA snapshots exist, or when usage is flat
      * or declining, or immediately after a weekly reset (snapshots cleared).
@@ -149,10 +169,20 @@ export function useDashboardData(): DashboardData {
     const [budget, setBudget] = useState<UsageBudgetResult | null>(null);
     const [isClaudeTab, setIsClaudeTab] = useState(false);
     const [tokenEconomics, setTokenEconomics] = useState<TokenEconomicsResult | null>(null);
+    const [windowCapEstimate, setWindowCapEstimate] = useState<DualWindowCapEstimate | null>(null);
+    const [windowLedger, setWindowLedger] = useState<WindowTokenLedger | null>(null);
+    const [usageTurnLog, setUsageTurnLog] = useState<TurnUsageLogEntry[]>([]);
     const [weeklyEta, setWeeklyEta] = useState<WeeklyEta | null>(null);
     const [spendTrajectory, setSpendTrajectory] = useState<SpendTrajectory | null>(null);
     const [topSpendConversations, setTopSpendConversations] = useState<TopSpender[]>([]);
     const [loading, setLoading] = useState(true);
+    const [liveStream, setLiveStream] = useState<{
+        model: string;
+        inputTokens: number;
+        outputTokens: number;
+        cacheCreationInputTokens: number;
+        cacheReadInputTokens: number;
+    } | null>(null);
 
     // Track current tab ID so we know which activeConv_ key to watch.
     const tabIdRef = useRef<number | null>(null);
@@ -169,6 +199,8 @@ export function useDashboardData(): DashboardData {
     const weeklyEtaRequestIdRef = useRef(0);
     // Same pattern for the credit-tier spend trajectory loader.
     const spendTrajectoryRequestIdRef = useRef(0);
+    // Same pattern for active conversation loading on rapid tab/chat switches.
+    const activeConvRequestIdRef = useRef(0);
 
     // Sync helper: always update both the React state and the ref together so
     // they never drift. All code that changes isClaudeTab must use this.
@@ -235,9 +267,32 @@ export function useDashboardData(): DashboardData {
             if (orgIdRef.current !== orgId) return;
             if (!limits) {
                 setBudget(null);
+                setWindowCapEstimate(null);
                 return;
             }
             setBudget(computeUsageBudget(limits, Date.now()));
+            if (limits.kind === 'session') {
+                const [ledger, deltas, turnLog] = await Promise.all([
+                    getWindowTokenLedger(orgId),
+                    getUsageDeltas(orgId),
+                    getUsageTurnLog(orgId),
+                ]);
+                if (orgIdRef.current !== orgId) return;
+                setWindowLedger(ledger);
+                setUsageTurnLog(turnLog);
+                setWindowCapEstimate(
+                    estimateWindowTokenCapacity(
+                        ledger,
+                        limits.fiveHour.utilization,
+                        limits.sevenDay.utilization,
+                        deltas,
+                    ),
+                );
+            } else {
+                setWindowCapEstimate(null);
+                setWindowLedger(null);
+                setUsageTurnLog([]);
+            }
         } catch {
             // Dashboard shows nothing rather than crash.
         }
@@ -305,7 +360,7 @@ export function useDashboardData(): DashboardData {
 
             const topSpenders: TopSpender[] = ranked.map((spender, i) => ({
                 ...spender,
-                subject: records[i]?.dna?.subject || 'Untitled conversation',
+                subject: records[i]?.dna?.subject || 'Conversa sem título',
             }));
 
             setSpendTrajectory(trajectory);
@@ -316,11 +371,13 @@ export function useDashboardData(): DashboardData {
     }, []);
 
     const loadActiveConversation = useCallback(async (tabId: number) => {
+        const requestId = ++activeConvRequestIdRef.current;
         try {
             // Read the active conversation and org ID for this tab from session storage.
             const cKey = `activeConv_${tabId}`;
             const oKey = `activeOrg_${tabId}`;
             const result = await chrome.storage.session.get([cKey, oKey]);
+            if (requestId !== activeConvRequestIdRef.current) return;
             const convId = result[cKey] as string | undefined;
             const orgId = result[oKey] as string | undefined;
 
@@ -342,6 +399,7 @@ export function useDashboardData(): DashboardData {
                     setToday(null);
                     setConversations([]);
                     setBudget(null);
+                    setWindowCapEstimate(null);
                     weeklyEtaRequestIdRef.current++;
                     setWeeklyEta(null);
                     spendTrajectoryRequestIdRef.current++;
@@ -353,6 +411,7 @@ export function useDashboardData(): DashboardData {
             }
 
             const conv = await getConversation(orgId, convId);
+            if (requestId !== activeConvRequestIdRef.current) return;
             setActiveConv(conv);
 
             if (conv) {
@@ -400,10 +459,32 @@ export function useDashboardData(): DashboardData {
                 onClaude = await isTabOnClaude(tab.id);
                 applyIsClaudeTab(onClaude);
                 await loadActiveConversation(tab.id);
+                if (onClaude) {
+                    const tKey = `tabState_${tab.id}`;
+                    const sess = await chrome.storage.session.get(tKey).catch(() => ({} as Record<string, unknown>));
+                    const cur = sess[tKey] as {
+                        model?: string;
+                        inputTokens?: number;
+                        outputTokens?: number;
+                        cacheCreationInputTokens?: number;
+                        cacheReadInputTokens?: number;
+                        stopReason?: string | null;
+                    } | undefined;
+                    if (cur && cur.stopReason === null) {
+                        setLiveStream({
+                            model: cur.model || 'claude-sonnet-4-6',
+                            inputTokens: cur.inputTokens ?? 0,
+                            outputTokens: cur.outputTokens ?? 0,
+                            cacheCreationInputTokens: cur.cacheCreationInputTokens ?? 0,
+                            cacheReadInputTokens: cur.cacheReadInputTokens ?? 0,
+                        });
+                    }
+                }
                 // Clear stale budget immediately if we opened the panel on a non-Claude tab.
                 // Budget is live, session-bound data -- it is meaningless outside claude.ai.
                 if (!onClaude) {
                     setBudget(null);
+                    setWindowCapEstimate(null);
                 }
             }
 
@@ -442,6 +523,7 @@ export function useDashboardData(): DashboardData {
                 const hasDailyChange = keys.some(k => k.startsWith('daily:'));
                 const hasBudgetChange = keys.some(k => k.startsWith('usageLimits:'));
                 const hasDeltaChange = keys.some(k => k.startsWith('usageDeltas:'));
+                const hasLedgerChange = keys.some(k => k.startsWith('windowLedger:') || k.startsWith('usageTurnLog:'));
 
                 if (hasConvChange) {
                     loadConversations();
@@ -467,7 +549,7 @@ export function useDashboardData(): DashboardData {
                 // Guard: only reload budget when on a Claude tab. A background alarm can
                 // write fresh usage limits to storage while the user is on Gmail -- without
                 // this check the budget card would silently re-populate on a non-Claude tab.
-                if (hasBudgetChange && isClaudeTabRef.current) {
+                if ((hasBudgetChange || hasLedgerChange) && isClaudeTabRef.current) {
                     loadBudget();
                     // Trajectory depends on the current usedCents/monthlyLimitCents
                     // from the same usageLimits record, so refresh it together.
@@ -494,6 +576,30 @@ export function useDashboardData(): DashboardData {
                 if (hasActiveChange && tabIdRef.current !== null) {
                     loadActiveConversation(tabIdRef.current);
                 }
+                if (tabIdRef.current !== null) {
+                    const tKey = `tabState_${tabIdRef.current}`;
+                    if (tKey in changes) {
+                        const next = changes[tKey]?.newValue as {
+                            model?: string;
+                            inputTokens?: number;
+                            outputTokens?: number;
+                            cacheCreationInputTokens?: number;
+                            cacheReadInputTokens?: number;
+                            stopReason?: string | null;
+                        } | undefined;
+                        if (next && next.stopReason === null && isClaudeTabRef.current) {
+                            setLiveStream({
+                                model: next.model || 'claude-sonnet-4-6',
+                                inputTokens: next.inputTokens ?? 0,
+                                outputTokens: next.outputTokens ?? 0,
+                                cacheCreationInputTokens: next.cacheCreationInputTokens ?? 0,
+                                cacheReadInputTokens: next.cacheReadInputTokens ?? 0,
+                            });
+                        } else {
+                            setLiveStream(null);
+                        }
+                    }
+                }
             }
         }
 
@@ -502,6 +608,7 @@ export function useDashboardData(): DashboardData {
         async function onTabActivated(info: { tabId: number; windowId: number }) {
             // Record the new tab immediately so any concurrent resolution can detect staleness.
             tabIdRef.current = info.tabId;
+            setLiveStream(null);
 
             const onClaude = await isTabOnClaude(info.tabId);
 
@@ -527,6 +634,7 @@ export function useDashboardData(): DashboardData {
                 weeklyEtaRequestIdRef.current++;
                 spendTrajectoryRequestIdRef.current++;
                 setBudget(null);
+                setWindowCapEstimate(null);
                 setWeeklyEta(null);
                 setSpendTrajectory(null);
                 setTopSpendConversations([]);
@@ -551,6 +659,19 @@ export function useDashboardData(): DashboardData {
             applyIsClaudeTab(onClaude);
 
             if (onClaude) {
+                // Sync activeConv_${tabId} with the tab URL so SPA switches update
+                // Active Conversation even if the content script missed navigatesuccess.
+                const nextConvId = extractConversationId(changeInfo.url);
+                const cKey = `activeConv_${tabId}`;
+                const syncPromise = nextConvId
+                    ? chrome.storage.session.set({ [cKey]: nextConvId })
+                    : chrome.storage.session.remove(cKey);
+                void syncPromise.then(() => {
+                    if (tabId === tabIdRef.current) {
+                        void loadActiveConversation(tabId);
+                    }
+                }).catch(() => {});
+
                 // Navigated back to claude.ai: reload live data.
                 loadBudget();
                 loadWeeklyEta();
@@ -561,6 +682,7 @@ export function useDashboardData(): DashboardData {
                 weeklyEtaRequestIdRef.current++;
                 spendTrajectoryRequestIdRef.current++;
                 setBudget(null);
+                setWindowCapEstimate(null);
                 setWeeklyEta(null);
                 setSpendTrajectory(null);
                 setTopSpendConversations([]);
@@ -570,6 +692,7 @@ export function useDashboardData(): DashboardData {
         // Tab closed while panel is open.
         function onTabRemoved(removedTabId: number) {
             if (removedTabId !== tabIdRef.current) return;
+            setLiveStream(null);
             setActiveConv(null);
             setActiveHealth(null);
             // The closed tab was on Claude; mark the panel as not-Claude since there
@@ -598,14 +721,87 @@ export function useDashboardData(): DashboardData {
         };
     }, [loadToday, loadConversations, loadActiveConversation, loadBudget, loadWeeklyEta, loadSpendTrajectory, loadTokenEconomics]);
 
+    const liveCost = useMemo(() => {
+        if (!liveStream) return 0;
+        return calculateCost(liveStream.inputTokens, liveStream.outputTokens, liveStream.model, {
+            cacheCreationInputTokens: liveStream.cacheCreationInputTokens,
+            cacheReadInputTokens: liveStream.cacheReadInputTokens,
+            applyLongContextTier: true,
+        }) ?? 0;
+    }, [liveStream]);
+
+    const effectiveToday = useMemo<DailySummary | null>(() => {
+        if (!liveStream) return today;
+        if (!today) {
+            return {
+                date: todayDateString(),
+                totalInputTokens: liveStream.inputTokens,
+                totalOutputTokens: liveStream.outputTokens,
+                totalThinkingTokens: 0,
+                totalCacheReadTokens: liveStream.cacheReadInputTokens,
+                totalCacheCreationTokens: liveStream.cacheCreationInputTokens,
+                totalTurns: 1,
+                conversationCount: 1,
+                estimatedCost: liveCost,
+                avgPeakContextPct: 0,
+                criticalConversations: 0,
+                modelBreakdown: [],
+                computedAt: Date.now(),
+                _v: 1,
+            };
+        }
+        return {
+            ...today,
+            totalInputTokens: today.totalInputTokens + liveStream.inputTokens,
+            totalOutputTokens: today.totalOutputTokens + liveStream.outputTokens,
+            totalCacheReadTokens: (today.totalCacheReadTokens ?? 0) + liveStream.cacheReadInputTokens,
+            totalCacheCreationTokens: (today.totalCacheCreationTokens ?? 0) + liveStream.cacheCreationInputTokens,
+            estimatedCost: (today.estimatedCost ?? 0) + liveCost,
+        };
+    }, [today, liveStream, liveCost]);
+
+    const effectiveActiveConv = useMemo<ConversationRecord | null>(() => {
+        if (!liveStream) return activeConv;
+        if (!activeConv) {
+            return {
+                id: 'live',
+                organizationId: orgIdRef.current,
+                platform: 'claude',
+                model: liveStream.model,
+                startedAt: Date.now(),
+                lastActiveAt: Date.now(),
+                totalInputTokens: liveStream.inputTokens,
+                totalOutputTokens: liveStream.outputTokens,
+                turnCount: 1,
+                lastContextPct: 0,
+                peakContextPct: 0,
+                estimatedCost: liveCost,
+                turns: [],
+                finalized: false,
+                dna: { subject: 'Respondendo…', lastContext: '', hints: [] },
+                _v: 1,
+            };
+        }
+        return {
+            ...activeConv,
+            model: liveStream.model || activeConv.model,
+            totalInputTokens: activeConv.totalInputTokens + liveStream.inputTokens,
+            totalOutputTokens: activeConv.totalOutputTokens + liveStream.outputTokens,
+            estimatedCost: (activeConv.estimatedCost ?? 0) + liveCost,
+        };
+    }, [activeConv, liveStream, liveCost]);
+
     return {
-        today,
-        activeConv,
+        today: effectiveToday,
+        activeConv: effectiveActiveConv,
         activeHealth,
         conversations,
         budget,
         isClaudeTab,
         tokenEconomics,
+        windowCapEstimate,
+        windowLedger,
+        usageTurnLog,
         weeklyEta,
         spendTrajectory,
         topSpendConversations,

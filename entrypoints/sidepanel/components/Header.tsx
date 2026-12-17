@@ -1,31 +1,27 @@
 // entrypoints/sidepanel/components/Header.tsx
-// Side panel header. Wordmark on the left, gear on the right.
-//
-// Logo is intentionally absent. Devanshu is designing the real mark and we
-// don't want to ship a placeholder sigil that competes with the eventual
-// custom letterform (the AA-merger concept). Until then the wordmark itself
-// carries the brand: thin geometric all-caps with generous tracking, set in
-// the user's system display sans so we ship zero webfont weight in this PR.
+// Side panel header with ILUMEO brand logo on the left and settings gear on the right.
 
 import React from 'react';
 
 interface Props {
-    /** Invoked when the user clicks the gear. App.tsx wires this to the
-     *  SettingsDrawer's open state. */
     onOpenSettings: () => void;
 }
 
 export default function Header({ onOpenSettings }: Props) {
     return (
-        <header className="lco-dash-header">
-            <div className="lco-dash-header-text">
-                <h1 className="lco-dash-title">SAAR</h1>
-                <p className="lco-dash-subtitle">AI Usage Coach</p>
+        <header className="lco-dash-header ilumeo-header">
+            <div className="ilumeo-brand">
+                <img
+                    src="/ilumeo-logo.png"
+                    alt="ILUMEO"
+                    className="ilumeo-logo-img"
+                />
+                <span className="ilumeo-brand-badge">Monitor Claude</span>
             </div>
             <button
                 className="lco-dash-header-gear"
                 onClick={onOpenSettings}
-                aria-label="Open settings"
+                aria-label="Abrir configurações"
                 type="button"
             >
                 <GearIcon />
@@ -34,12 +30,6 @@ export default function Header({ onOpenSettings }: Props) {
     );
 }
 
-/**
- * 18px gear glyph. Crisper outline than the typical 16px Material gear,
- * sits at a comfortable size against the 24px Saar wordmark. Uses
- * currentColor so it picks up muted text by default and accent on hover
- * (rules in dashboard.css).
- */
 function GearIcon(): React.ReactElement {
     return (
         <svg

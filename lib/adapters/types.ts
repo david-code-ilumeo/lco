@@ -15,6 +15,11 @@ export interface InjectConfig {
     endpointIncludes: string;
     /** Suffix the URL must end with (before any query string) to match. */
     endpointSuffix: string;
+    /**
+     * Optional list of endpoint suffixes (e.g. ['/completion', '/retry_completion']).
+     * When provided, inject.ts matches any suffix in this list instead of only endpointSuffix.
+     */
+    endpointSuffixes?: string[];
 
     /** Provider-specific SSE event type names mapped to canonical roles. */
     events: {
@@ -36,6 +41,14 @@ export interface InjectConfig {
         contentDeltaType: string;
         contentDeltaTypeValue: string;
         contentDeltaText: string;
+        /** Delta type value for extended thinking blocks (e.g. 'thinking_delta'). */
+        thinkingDeltaTypeValue?: string;
+        /** Dot-path to thinking text inside a thinking delta event (e.g. 'delta.thinking'). */
+        thinkingDeltaText?: string;
+        /** Delta type value for tool_use / artifact JSON deltas (e.g. 'input_json_delta'). */
+        toolDeltaTypeValue?: string;
+        /** Dot-path to partial JSON text inside a tool delta event (e.g. 'delta.partial_json'). */
+        toolDeltaText?: string;
         /**
          * Path to the exact input token count in the stream-start event.
          * When present, this value reflects the full context sent to the model:
@@ -46,6 +59,14 @@ export interface InjectConfig {
          * Claude: 'message.usage.input_tokens' (in the message_start event)
          */
         contextInputTokens?: string;
+        /** Path to model ID in stream-start event (e.g. 'message.model'). */
+        messageModel?: string;
+        /** Path to cache_creation_input_tokens in stream-start event. */
+        cacheCreationInputTokens?: string;
+        /** Path to cache_read_input_tokens in stream-start event. */
+        cacheReadInputTokens?: string;
+        /** Path to exact output_tokens in message_delta (stopReason) event. */
+        outputTokens?: string;
     };
 
     /** Field names to read from the request body JSON. */

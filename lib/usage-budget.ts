@@ -70,7 +70,7 @@ function minutesUntilReset(resetsAt: string, now: number): number {
  * < 60 min: "53 min"  |  >= 60 min: "1h 12m"  |  0: "now"
  */
 function formatMinutes(minutes: number): string {
-    if (minutes <= 0) return 'now';
+    if (minutes <= 0) return 'agora';
     if (minutes < 60) return `${minutes} min`;
     const h = Math.floor(minutes / 60);
     const m = minutes % 60;
@@ -87,7 +87,7 @@ function formatMinutes(minutes: number): string {
 function formatWeeklyResetLabel(resetsAt: string): string {
     const date = new Date(resetsAt);
     // Intl.DateTimeFormat: weekday short + hour + minute, no date, no year.
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat('pt-BR', {
         weekday: 'short',
         hour: 'numeric',
         minute: '2-digit',
@@ -106,12 +106,12 @@ function formatWeeklyResetLabel(resetsAt: string): string {
  *   critical:    "94% used; session nearly exhausted"
  */
 function buildSessionStatusLabel(sessionPct: number, sessionMinutes: number, zone: BudgetZone): string {
-    const pctStr = `${Math.round(sessionPct)}% used`;
+    const pctStr = `${Math.round(sessionPct)}% usado`;
     if (zone === 'critical') {
-        return `${pctStr}; session nearly exhausted`;
+        return `${pctStr}; sessão quase esgotada`;
     }
     const countdown = formatMinutes(sessionMinutes);
-    return `${pctStr}; resets in ${countdown}`;
+    return `${pctStr}; reinicia em ${countdown}`;
 }
 
 // ── Credit-tier helpers ──────────────────────────────────────────────────────
@@ -127,11 +127,11 @@ function buildCreditResetLabel(now: number): string {
     // First-of-next-month in the user's local calendar. Date math handles year
     // rollover automatically (December 1 → January 1).
     const reset = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-    const formatted = new Intl.DateTimeFormat(undefined, {
+    const formatted = new Intl.DateTimeFormat('pt-BR', {
         month: 'short',
         day: 'numeric',
     }).format(reset);
-    return `Resets ${formatted}`;
+    return `Reinicia em ${formatted}`;
 }
 
 // ── Main agent function ───────────────────────────────────────────────────────
@@ -183,7 +183,7 @@ export function computeUsageBudget(limits: UsageLimitsData, now: number): UsageB
             currency: limits.currency,
             resetLabel: buildCreditResetLabel(now),
             zone,
-            statusLabel: `${spent} of ${total} spent`,
+            statusLabel: `${spent} de ${total} gastos`,
         };
         return result;
     }

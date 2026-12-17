@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 
-const FORMSPREE_URL = 'https://formspree.io/f/xkokqgal';
+const FORMSPREE_URL = '';
 const MAX_MESSAGE_LENGTH = 2000;
 const VERSION = chrome.runtime.getManifest().version;
 
@@ -56,20 +56,20 @@ export default function FeedbackWidget(): React.JSX.Element {
         setState('idle');
     }
 
-    if (state === 'idle') {
-        return (
-            <div className="lco-dash-feedback">
-                <button className="lco-dash-feedback-trigger" onClick={() => setState('open')}>
-                    Having an issue? Send feedback
-                </button>
-            </div>
-        );
-    }
+    /*   if (state === 'idle') {
+          return (
+              <div className="lco-dash-feedback">
+                  <button className="lco-dash-feedback-trigger" onClick={() => setState('open')}>
+                      Encontrou algum problema? Enviar feedback
+                  </button>
+              </div>
+          );
+      } */
 
     if (state === 'sent') {
         return (
             <div className="lco-dash-feedback">
-                <p className="lco-dash-feedback-sent">Sent. We'll fix it fast.</p>
+                <p className="lco-dash-feedback-sent">Enviado! Vamos analisar em breve.</p>
             </div>
         );
     }
@@ -77,11 +77,11 @@ export default function FeedbackWidget(): React.JSX.Element {
     return (
         <div className="lco-dash-feedback">
             {state === 'error' && (
-                <p className="lco-dash-feedback-error">Failed to send. Try again?</p>
+                <p className="lco-dash-feedback-error">Falha ao enviar. Tentar novamente?</p>
             )}
             <textarea
                 className="lco-dash-feedback-textarea"
-                placeholder="What's wrong? Describe the issue."
+                placeholder="O que aconteceu? Descreva o problema."
                 value={message}
                 onChange={e => setMessage(e.target.value)}
                 rows={3}
@@ -90,14 +90,14 @@ export default function FeedbackWidget(): React.JSX.Element {
             />
             <div className="lco-dash-feedback-actions">
                 <button className="lco-dash-feedback-cancel" onClick={reset}>
-                    Cancel
+                    Cancelar
                 </button>
                 <button
                     className="lco-dash-feedback-send"
                     onClick={submit}
                     disabled={!trimmed || state === 'sending'}
                 >
-                    {state === 'sending' ? 'Sending...' : 'Send'}
+                    {state === 'sending' ? 'Enviando...' : 'Enviar'}
                 </button>
             </div>
         </div>

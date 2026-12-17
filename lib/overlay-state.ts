@@ -87,7 +87,13 @@ export const INITIAL_STATE: Readonly<OverlayState> = {
  *  The content script computes contextPct from cumulative conversation tokens instead. */
 export function applyTokenBatch(
     state: OverlayState,
-    payload: { inputTokens: number; outputTokens: number; model: string },
+    payload: {
+        inputTokens: number;
+        outputTokens: number;
+        model: string;
+        cacheCreationInputTokens?: number;
+        cacheReadInputTokens?: number;
+    },
 ): OverlayState {
     return {
         ...state,
@@ -95,7 +101,11 @@ export function applyTokenBatch(
             inputTokens: payload.inputTokens,
             outputTokens: payload.outputTokens,
             model: payload.model,
-            cost: calculateCost(payload.inputTokens, payload.outputTokens, payload.model),
+            cost: calculateCost(payload.inputTokens, payload.outputTokens, payload.model, {
+                cacheCreationInputTokens: payload.cacheCreationInputTokens ?? 0,
+                cacheReadInputTokens: payload.cacheReadInputTokens ?? 0,
+                applyLongContextTier: true,
+            }),
         },
         healthBroken: null,
         streaming: true,
@@ -105,7 +115,13 @@ export function applyTokenBatch(
 /** Handles STREAM_COMPLETE: marks streaming done before storage response arrives. */
 export function applyStreamComplete(
     state: OverlayState,
-    payload: { inputTokens: number; outputTokens: number; model: string },
+    payload: {
+        inputTokens: number;
+        outputTokens: number;
+        model: string;
+        cacheCreationInputTokens?: number;
+        cacheReadInputTokens?: number;
+    },
 ): OverlayState {
     return {
         ...state,
@@ -113,7 +129,11 @@ export function applyStreamComplete(
             inputTokens: payload.inputTokens,
             outputTokens: payload.outputTokens,
             model: payload.model,
-            cost: calculateCost(payload.inputTokens, payload.outputTokens, payload.model),
+            cost: calculateCost(payload.inputTokens, payload.outputTokens, payload.model, {
+                cacheCreationInputTokens: payload.cacheCreationInputTokens ?? 0,
+                cacheReadInputTokens: payload.cacheReadInputTokens ?? 0,
+                applyLongContextTier: true,
+            }),
         },
         streaming: false,
     };
@@ -133,7 +153,11 @@ export function applyStorageResponse(
             inputTokens: tabState.inputTokens,
             outputTokens: tabState.outputTokens,
             model: tabState.model,
-            cost: calculateCost(tabState.inputTokens, tabState.outputTokens, tabState.model),
+            cost: calculateCost(tabState.inputTokens, tabState.outputTokens, tabState.model, {
+                cacheCreationInputTokens: tabState.cacheCreationInputTokens ?? 0,
+                cacheReadInputTokens: tabState.cacheReadInputTokens ?? 0,
+                applyLongContextTier: true,
+            }),
         },
         messageLimitUtilization: tabState.messageLimitUtilization ?? state.messageLimitUtilization,
     };
@@ -168,9 +192,16 @@ export function applyRestoredConversation(
     health: HealthScore | null,
 ): OverlayState {
     const ctxWindow = getContextWindowSize(record.model) || 200000;
-    const contextPct = ctxWindow > 0
-        ? ((record.totalInputTokens + record.totalOutputTokens) / ctxWindow) * 100
-        : 0;
+    const lastTurn = record.turns.length > 0 ? record.turns[record.turns.length - 1] : null;
+    const lastTurnTokens = lastTurn
+        ? lastTurn.inputTokens +
+          (lastTurn.cacheCreationInputTokens ?? 0) +
+          (lastTurn.cacheReadInputTokens ?? 0) +
+          lastTurn.outputTokens
+        : record.totalInputTokens + record.totalOutputTokens;
+    const contextPct = record.lastContextPct > 0
+        ? record.lastContextPct
+        : (ctxWindow > 0 ? (lastTurnTokens / ctxWindow) * 100 : 0);
     return {
         ...state,
         contextPct,

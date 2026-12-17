@@ -170,14 +170,14 @@ export function analyzeDelta(input: DeltaCoachInput): ContextSignal[] {
                 signals.push({
                     type: 'burn_rate',
                     severity: 'critical',
-                    message: `At your current pace, ~${messagesRemaining} message${messagesRemaining === 1 ? '' : 's'} until your session limit.`,
+                    message: `No seu ritmo atual, faltam ~${messagesRemaining} mensage${messagesRemaining === 1 ? 'm' : 'ns'} para o limite da sessão.`,
                     dismissible: false,
                 });
             } else if (messagesRemaining < BURN_RATE_WARN_REMAINING) {
                 signals.push({
                     type: 'burn_rate',
                     severity: 'warning',
-                    message: `At your current pace, ~${messagesRemaining} messages until your session limit.`,
+                    message: `No seu ritmo atual, faltam ~${messagesRemaining} mensagens para o limite da sessão.`,
                     dismissible: true,
                 });
             }
@@ -198,7 +198,7 @@ export function analyzeDelta(input: DeltaCoachInput): ContextSignal[] {
             signals.push({
                 type: 'expensive_message',
                 severity: 'info',
-                message: `That message cost ${currentDelta.toFixed(1)}% of your session (your average is ${recentMedian.toFixed(1)}%). Large prompts or file uploads consume more.`,
+                message: `Essa mensagem consumiu ${currentDelta.toFixed(1)}% da sua sessão (sua média é ${recentMedian.toFixed(1)}%). Prompts longos ou anexos consomem mais.`,
                 dismissible: true,
             });
         }
@@ -220,7 +220,7 @@ export function analyzeDelta(input: DeltaCoachInput): ContextSignal[] {
         signals.push({
             type: 'cost_trajectory',
             severity: 'warning',
-            message: `Messages in this chat now cost ~${currentDelta.toFixed(1)}% each (vs ~${firstTurnDelta.toFixed(1)}% when you started). Each message replays the full history. Starting fresh resets the cost.`,
+            message: `As mensagens neste chat agora custam ~${currentDelta.toFixed(1)}% cada (vs ~${firstTurnDelta.toFixed(1)}% no início). Cada mensagem reenvia todo o histórico. Iniciar um novo chat zera o custo.`,
             dismissible: true,
         });
     }

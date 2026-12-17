@@ -21,7 +21,9 @@ import { analyzePrompt } from '../lib/prompt-analysis';
 import type { PromptCharacteristics, DeltaPromptContext } from '../lib/prompt-analysis';
 import { analyzeDelta } from '../lib/delta-coaching';
 import type { DeltaCoachInput } from '../lib/delta-coaching';
-import { getContextWindowSize, calculateCost } from '../lib/pricing';
+import { getContextWindowSize, calculateCost, setCustomPricing, CUSTOM_PRICING_STORAGE_KEY } from '../lib/pricing';
+import type { ModelPricing } from '../lib/pricing';
+import type { UsageLimitsData, UsageLimitsSession } from '../lib/message-types';
 import { extractConversationId, usageBudgetSnapshotsKey } from '../lib/conversation-store';
 import type { ConversationRecord } from '../lib/conversation-store';
 import { computeHealthScore, computeGrowthRate } from '../lib/health-score';
@@ -48,14 +50,28 @@ function freshConvState(): ConversationState {
 }
 
 /**
+ * Safe wrapper around browser.runtime.sendMessage that guards against
+ * synchronous "Extension context invalidated" throws after an extension reload.
+ */
+function safeSendMessage<T = unknown>(message: unknown): Promise<T | undefined> {
+    try {
+        if (!browser.runtime?.id) return Promise.resolve(undefined);
+        return browser.runtime.sendMessage(message) as Promise<T>;
+    } catch {
+        return Promise.resolve(undefined);
+    }
+}
+
+/**
  * Fetch a stored ConversationRecord for this conversation ID.
- * Returns null if none exists or LCO has never seen this conversation.
+ * Returns null if none exists, orgId is not yet known, or LCO has never seen this conversation.
  */
 async function fetchStoredRecord(orgId: string | null, conversationId: string): Promise<ConversationRecord | null> {
+    if (!orgId) return null;
     try {
-        const record: ConversationRecord | null = await browser.runtime.sendMessage({
+        const record = await safeSendMessage<ConversationRecord | null>({
             type: 'GET_CONVERSATION',
-            organizationId: orgId ?? '',
+            organizationId: orgId,
             conversationId,
         });
         return record && record.turnCount > 0 ? record : null;
@@ -81,17 +97,39 @@ async function fetchStoredRecord(orgId: string | null, conversationId: string): 
  * Returns null on any failure (network error, malformed response). The caller
  * treats null as "delta uncomputable" and records the turn without a delta.
  */
-async function fetchAndStoreUsageLimits(orgId: string): Promise<UsageBudgetResult | null> {
+async function fetchAndStoreUsageLimits(
+    orgId: string,
+    sseFallback?: UsageLimitsSession | null,
+): Promise<{ budget: UsageBudgetResult; limits: UsageLimitsData } | null> {
     try {
         const response = await fetch(`/api/organizations/${orgId}/usage`, { credentials: 'same-origin' });
-        if (!response.ok) return null;
+        if (!response.ok) {
+            if (sseFallback) {
+                const budget = computeUsageBudget(sseFallback, sseFallback.capturedAt);
+                return { budget, limits: sseFallback };
+            }
+            return null;
+        }
         const rawJson: unknown = await response.json();
 
         // The parser is the single source of tier dispatch. It returns null only
         // when the body is not even an object we can inspect; in that case we
         // pretend the request failed and leave any previous render in place.
-        const limits = parseUsageResponse(rawJson);
-        if (!limits) return null;
+        let limits = parseUsageResponse(rawJson);
+        if (!limits) {
+            if (sseFallback) {
+                const budget = computeUsageBudget(sseFallback, sseFallback.capturedAt);
+                return { budget, limits: sseFallback };
+            }
+            return null;
+        }
+
+        // On Free accounts, /usage returns five_hour: null and seven_day: null (unsupported),
+        // while the completion SSE stream's message_limit event DOES include both windows.
+        // Fall back to the SSE limits when /usage is unsupported so Free users get full tracking.
+        if (limits.kind === 'unsupported' && sseFallback) {
+            limits = sseFallback;
+        }
 
         // Forward the typed result to the background. The kind discriminator
         // tells the handler which UsageLimitsData variant to rebuild.
@@ -120,9 +158,10 @@ async function fetchAndStoreUsageLimits(orgId: string): Promise<UsageBudgetResul
                     kind: 'unsupported',
                     organizationId: orgId,
                 };
-        browser.runtime.sendMessage(storeMessage).catch(() => { /* non-critical */ });
+        safeSendMessage(storeMessage).catch(() => { /* non-critical */ });
 
-        return computeUsageBudget(limits, limits.kind === 'unsupported' ? Date.now() : limits.capturedAt);
+        const budget = computeUsageBudget(limits, limits.kind === 'unsupported' ? Date.now() : limits.capturedAt);
+        return { budget, limits };
     } catch {
         // Network errors are silently ignored; the dashboard shows stale data.
         return null;
@@ -193,6 +232,10 @@ async function initializeMonitoring(): Promise<void> {
     let cumulativeInput = 0;
     let cumulativeOutput = 0;
     let cumulativeCost = 0;
+    // Running transcript token count (previous turns' input + output) so when
+    // claude.ai omits message.usage.input_tokens in message_start, we can include
+    // the re-sent conversation history in each turn's input token count.
+    let conversationHistoryTokens = 0;
 
     // Generation counter: incremented on each navigation. Async restore callbacks
     // check this to avoid overwriting state from a newer conversation.
@@ -210,11 +253,24 @@ async function initializeMonitoring(): Promise<void> {
     // Resets on SPA navigation alongside other conversation state.
     let lastDetailHeavy = false;
 
-    // Last known 5-hour session utilization from the Anthropic usage endpoint.
-    // Snapshot before each stream, then read again after STREAM_COMPLETE to
-    // compute the exact session % consumed by that message (delta tracking).
-    // Null until the first successful usage fetch (ORGANIZATION_DETECTED).
+    // Last known 5-hour session utilization and 7-day weekly utilization from Anthropic's usage endpoint.
     let lastKnownUtilization: number | null = null;
+    let lastKnownWeeklyUtilization: number | null = null;
+    let latestSseLimits: UsageLimitsSession | null = null;
+
+    // Load user custom pricing overrides and keep them in sync.
+    browser.storage.local.get(CUSTOM_PRICING_STORAGE_KEY).then((data) => {
+        const raw = data[CUSTOM_PRICING_STORAGE_KEY];
+        if (raw && typeof raw === 'object') {
+            setCustomPricing(raw as Record<string, ModelPricing>);
+        }
+    }).catch(() => {});
+    browser.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes[CUSTOM_PRICING_STORAGE_KEY]) {
+            const next = changes[CUSTOM_PRICING_STORAGE_KEY].newValue;
+            setCustomPricing(next && typeof next === 'object' ? next as Record<string, ModelPricing> : {});
+        }
+    });
 
     // Per-conversation delta history for the Delta Coach Agent.
     // Accumulates deltaUtilization values (session % per turn) as they arrive.
@@ -260,7 +316,7 @@ async function initializeMonitoring(): Promise<void> {
         // dashboard can display it immediately. Without this, SET_ACTIVE_CONV
         // only fires on SPA navigation, leaving the dashboard empty after
         // extension reload or fresh page load.
-        browser.runtime.sendMessage({
+        safeSendMessage({
             type: 'SET_ACTIVE_CONV',
             organizationId: currentOrgId,
             conversationId: currentConversationId,
@@ -273,6 +329,8 @@ async function initializeMonitoring(): Promise<void> {
             cumulativeInput = record.totalInputTokens;
             cumulativeOutput = record.totalOutputTokens;
             cumulativeCost = record.estimatedCost ?? 0;
+            const lastTurn = record.turns[record.turns.length - 1];
+            conversationHistoryTokens = lastTurn ? (lastTurn.inputTokens + lastTurn.outputTokens) : 0;
             // applyRestoredConversation owns the contextPct formula.
             // buildConvStateFromRecord receives it to avoid duplication.
             state = applyRestoredConversation(state, record, null);
@@ -313,6 +371,8 @@ async function initializeMonitoring(): Promise<void> {
                 cumulativeInput = record.totalInputTokens;
                 cumulativeOutput = record.totalOutputTokens;
                 cumulativeCost = record.estimatedCost ?? 0;
+                const lastTurn = record.turns[record.turns.length - 1];
+                conversationHistoryTokens = lastTurn ? (lastTurn.inputTokens + lastTurn.outputTokens) : 0;
                 state = applyRestoredConversation(state, record, null);
                 convState = buildConvStateFromRecord(record, state.contextPct ?? 0);
                 // Async restore path. Same reasoning as the synchronous restore
@@ -345,7 +405,7 @@ async function initializeMonitoring(): Promise<void> {
             if (wasNull || orgChanged) {
                 // Re-send SET_ACTIVE_CONV with the now-known org ID so the
                 // side panel can scope its queries to this account.
-                browser.runtime.sendMessage({
+                safeSendMessage({
                     type: 'SET_ACTIVE_CONV',
                     organizationId: currentOrgId,
                     conversationId: currentConversationId,
@@ -364,9 +424,13 @@ async function initializeMonitoring(): Promise<void> {
                 // first STREAM_COMPLETE can compute a delta in matching units.
                 // The unsupported variant has nothing to track or display.
                 const orgIdForEta = currentOrgId;
-                fetchAndStoreUsageLimits(currentOrgId).then(async budget => {
+                fetchAndStoreUsageLimits(currentOrgId).then(async fetched => {
+                    const budget = fetched?.budget ?? null;
                     if (budget !== null && budget.kind !== 'unsupported') {
                         lastKnownUtilization = getTrackedUtilization(budget);
+                        if (budget.kind === 'session') {
+                            lastKnownWeeklyUtilization = budget.weeklyPct;
+                        }
                         state = applyUsageBudget(state, budget);
                         if (budget.kind === 'session') {
                             const eta = await computeEtaForOrg(orgIdForEta);
@@ -380,10 +444,10 @@ async function initializeMonitoring(): Promise<void> {
                 // Pre-fetch token economics for the Delta Coach and Prompt Agent.
                 // Cross-conversation medians are expensive to recompute per turn;
                 // caching them here means they're ready by the first STREAM_COMPLETE.
-                browser.runtime.sendMessage({
+                safeSendMessage<{ medianTokensPer1Pct: Record<string, number>; medianPctPerInputToken: Record<string, number> } | null>({
                     type: 'GET_TOKEN_ECONOMICS',
                     organizationId: currentOrgId,
-                }).then((result: { medianTokensPer1Pct: Record<string, number>; medianPctPerInputToken: Record<string, number> } | null) => {
+                }).then((result) => {
                     if (result) {
                         cachedTokenEconomics = result.medianTokensPer1Pct;
                         cachedPctPerInputToken = result.medianPctPerInputToken;
@@ -398,7 +462,7 @@ async function initializeMonitoring(): Promise<void> {
         if ('organizationId' in msg && typeof msg.organizationId === 'string' && currentOrgId === null) {
             currentOrgId = msg.organizationId;
             if (currentConversationId) {
-                browser.runtime.sendMessage({
+                safeSendMessage({
                     type: 'SET_ACTIVE_CONV',
                     organizationId: currentOrgId,
                     conversationId: currentConversationId,
@@ -421,45 +485,142 @@ async function initializeMonitoring(): Promise<void> {
         }
 
         if (msg.type === 'TOKEN_BATCH') {
+            handleSpaNavigation();
+            if (msg.conversationId) {
+                if (currentConversationId === null) {
+                    currentConversationId = msg.conversationId;
+                    safeSendMessage({
+                        type: 'SET_ACTIVE_CONV',
+                        organizationId: currentOrgId ?? msg.organizationId ?? null,
+                        conversationId: currentConversationId,
+                    } satisfies SetActiveConvMessage).catch(() => {});
+                } else if (currentConversationId !== msg.conversationId) {
+                    // Switched between two incognito chats where page URL stays /new?incognito.
+                    if (currentOrgId) {
+                        safeSendMessage({
+                            type: 'FINALIZE_CONVERSATION',
+                            organizationId: currentOrgId,
+                            conversationId: currentConversationId,
+                        } satisfies FinalizeConversationMessage).catch(() => {});
+                    }
+                    currentConversationId = msg.conversationId;
+                    state = { ...INITIAL_STATE };
+                    convState = freshConvState();
+                    cumulativeInput = 0;
+                    cumulativeOutput = 0;
+                    cumulativeCost = 0;
+                    conversationHistoryTokens = 0;
+                    consecutiveShortFollowUps = 0;
+                    lastDetailHeavy = false;
+                    deltaHistory = [];
+                    firstTurnDelta = null;
+                    dismissed = new Set();
+                    safeSendMessage({
+                        type: 'SET_ACTIVE_CONV',
+                        organizationId: currentOrgId ?? msg.organizationId ?? null,
+                        conversationId: currentConversationId,
+                    } satisfies SetActiveConvMessage).catch(() => {});
+                }
+            }
             // Clear draft estimate: the message has been sent, stream is starting.
-            // Also drop tracked attachments; claude.ai resets the compose form
-            // after send, and the next file the user picks will repopulate the
-            // map via the input change listener.
             attachmentMap.clear();
             state = clearDraftEstimate(state);
-            browser.runtime.sendMessage({
+            const liveCacheRead = msg.cacheReadInputTokens ?? conversationHistoryTokens;
+            const liveMsg = {
+                ...msg,
+                cacheReadInputTokens: liveCacheRead,
+            };
+            safeSendMessage({
                 type: 'STORE_TOKEN_BATCH',
                 platform: msg.platform,
                 model: msg.model,
                 inputTokens: msg.inputTokens,
                 outputTokens: msg.outputTokens,
+                ...(msg.cacheCreationInputTokens ? { cacheCreationInputTokens: msg.cacheCreationInputTokens } : {}),
+                ...(liveCacheRead > 0 ? { cacheReadInputTokens: liveCacheRead } : {}),
                 stopReason: null,
             } satisfies StoreTokenBatchMessage).catch((err) => {
                 console.error('[LCO-ERROR] Failed to forward TOKEN_BATCH to background:', err);
             });
-            state = applyTokenBatch(state, msg);
+            state = applyTokenBatch(state, liveMsg);
             overlay.render(state);
         }
 
         if (msg.type === 'STREAM_COMPLETE') {
+            handleSpaNavigation();
+            if (msg.conversationId) {
+                if (currentConversationId === null) {
+                    currentConversationId = msg.conversationId;
+                    safeSendMessage({
+                        type: 'SET_ACTIVE_CONV',
+                        organizationId: currentOrgId ?? msg.organizationId ?? null,
+                        conversationId: currentConversationId,
+                    } satisfies SetActiveConvMessage).catch(() => {});
+                } else if (currentConversationId !== msg.conversationId) {
+                    if (currentOrgId) {
+                        safeSendMessage({
+                            type: 'FINALIZE_CONVERSATION',
+                            organizationId: currentOrgId,
+                            conversationId: currentConversationId,
+                        } satisfies FinalizeConversationMessage).catch(() => {});
+                    }
+                    currentConversationId = msg.conversationId;
+                    state = { ...INITIAL_STATE };
+                    convState = freshConvState();
+                    cumulativeInput = 0;
+                    cumulativeOutput = 0;
+                    cumulativeCost = 0;
+                    conversationHistoryTokens = 0;
+                    consecutiveShortFollowUps = 0;
+                    lastDetailHeavy = false;
+                    deltaHistory = [];
+                    firstTurnDelta = null;
+                    dismissed = new Set();
+                    safeSendMessage({
+                        type: 'SET_ACTIVE_CONV',
+                        organizationId: currentOrgId ?? msg.organizationId ?? null,
+                        conversationId: currentConversationId,
+                    } satisfies SetActiveConvMessage).catch(() => {});
+                }
+            }
+            // When claude.ai omits message.usage.input_tokens (hasExactInputTokens !== true),
+            // msg.inputTokens counts only the latest user prompt. Model the re-sent history
+            // (conversationHistoryTokens) as cacheReadInputTokens for realistic API-equivalent
+            // cost comparison with prompt caching, while summing all tokens for context %.
+            const effectiveInputTokens = msg.inputTokens;
+            const effectiveCacheCreation = msg.cacheCreationInputTokens ?? 0;
+            const effectiveCacheRead = msg.hasExactInputTokens
+                ? (msg.cacheReadInputTokens ?? 0)
+                : (msg.cacheReadInputTokens ?? conversationHistoryTokens);
+            const effectiveMsg = {
+                ...msg,
+                inputTokens: effectiveInputTokens,
+                cacheCreationInputTokens: effectiveCacheCreation,
+                cacheReadInputTokens: effectiveCacheRead,
+            };
+
+            const turnContextTokens =
+                effectiveInputTokens +
+                effectiveCacheCreation +
+                effectiveCacheRead +
+                msg.outputTokens;
+
+            // Advance running transcript size for the next turn.
+            conversationHistoryTokens = turnContextTokens;
+
             // Update cumulative session totals for cost and token accounting.
-            // cumulativeInput accumulates real per-turn API input counts (which now
-            // include conversation history) — used for session totals display and cost.
-            cumulativeInput += msg.inputTokens;
+            cumulativeInput += effectiveInputTokens;
             cumulativeOutput += msg.outputTokens;
-            cumulativeCost += calculateCost(msg.inputTokens, msg.outputTokens, msg.model) ?? 0;
+            cumulativeCost += calculateCost(effectiveInputTokens, msg.outputTokens, msg.model, {
+                cacheCreationInputTokens: effectiveCacheCreation,
+                cacheReadInputTokens: effectiveCacheRead,
+                applyLongContextTier: true,
+            }) ?? 0;
 
             const ctxWindow = getContextWindowSize(msg.model) || 200000;
 
-            // Context window fill is the current turn's inputTokens divided by the
-            // context window size. With inject.ts now reading the exact input_tokens
-            // from the message_start SSE event, msg.inputTokens represents the full
-            // context Claude received: system prompt + entire conversation history +
-            // current user message. This is the real context window utilization.
-            // It grows turn-over-turn as the conversation history accumulates —
-            // reflecting the exponential growth that drives hallucination and cost.
             const currentContextPct = ctxWindow > 0
-                ? (msg.inputTokens / ctxWindow) * 100
+                ? ((effectiveInputTokens + effectiveCacheCreation + effectiveCacheRead) / ctxWindow) * 100
                 : 0;
 
             // Update conversation state before computing health (health depends on turnCount).
@@ -471,16 +632,11 @@ async function initializeMonitoring(): Promise<void> {
                 contextWindow: ctxWindow,
             };
 
-            // Update the cached detail-heavy flag from this turn's prompt
-            // characteristics (inject.ts sets msg.isDetailHeavy from the live
-            // promptText; raw text never crosses the bridge). The Health
-            // Agent reads this to shift its per-model thresholds when the
-            // user is asking for precise / exhaustive recall.
             lastDetailHeavy = msg.isDetailHeavy ?? false;
 
             // Compute full next state in one step, render once.
             state = {
-                ...applyStreamComplete(state, msg),
+                ...applyStreamComplete(state, effectiveMsg),
                 contextPct: currentContextPct,
                 session: {
                     requestCount: convState.turnCount,
@@ -542,12 +698,27 @@ async function initializeMonitoring(): Promise<void> {
                 const orgId = currentOrgId;
                 const convId = currentConversationId;
                 const utilizationBefore = lastKnownUtilization;
-                const turnInputTokens = msg.inputTokens;
+                const weeklyUtilizationBefore = lastKnownWeeklyUtilization;
+                const turnInputTokens = effectiveInputTokens;
                 const turnOutputTokens = msg.outputTokens;
+                const turnThinkingTokens = msg.thinkingTokens ?? 0;
+                const turnToolTokens = msg.toolTokens ?? 0;
+                const turnCacheCreation = effectiveCacheCreation;
+                const turnCacheRead = effectiveCacheRead;
+                const turnHasExactInput = msg.hasExactInputTokens;
+                const turnHasExactOutput = msg.hasExactOutputTokens;
                 const turnModel = msg.model;
                 const turnContextPct = state.contextPct ?? 0;
-                const turnCost = calculateCost(msg.inputTokens, msg.outputTokens, msg.model);
-                const turnTopicHint = msg.topicHint;
+                const turnCost = calculateCost(effectiveInputTokens, msg.outputTokens, msg.model, {
+                    cacheCreationInputTokens: turnCacheCreation,
+                    cacheReadInputTokens: turnCacheRead,
+                    applyLongContextTier: true,
+                });
+                const pageTitleFallback = (document.title || '').replace(/\s*[-–|·]\s*Claude\s*$/i, '').trim();
+                const usablePageTitle = pageTitleFallback && !/^(claude|new chat|nova sess[aã]o|conversa an[oô]nima|incognito chat)$/i.test(pageTitleFallback)
+                    ? pageTitleFallback
+                    : '';
+                const turnTopicHint = msg.topicHint || usablePageTitle || undefined;
                 const turnPromptChars = promptChars;
                 const turnFollowUpCount = consecutiveShortFollowUps;
                 const turnConvState = convState;
@@ -555,7 +726,10 @@ async function initializeMonitoring(): Promise<void> {
 
                 // fetchAndStoreUsageLimits catches all errors internally; it never
                 // throws. The .then() always runs.
-                fetchAndStoreUsageLimits(orgId).then(async budgetAfter => {
+                fetchAndStoreUsageLimits(orgId, latestSseLimits).then(async fetched => {
+                    const budgetAfter = fetched?.budget ?? null;
+                    const limitsAfter = fetched?.limits ?? null;
+
                     // Tracked utilization is tier-aware: 5-hour session % on Pro,
                     // monthly credit % on Enterprise. The unsupported variant has
                     // nothing to track, so we leave the snapshot null and skip
@@ -563,15 +737,20 @@ async function initializeMonitoring(): Promise<void> {
                     const utilizationAfter = (budgetAfter !== null && budgetAfter.kind !== 'unsupported')
                         ? getTrackedUtilization(budgetAfter)
                         : null;
+                    const weeklyUtilizationAfter = (budgetAfter !== null && budgetAfter.kind === 'session')
+                        ? budgetAfter.weeklyPct
+                        : null;
+
                     // Update the cached value so the next STREAM_COMPLETE has a
                     // fresh before-snapshot. Only update on valid (non-null) reads.
                     if (utilizationAfter !== null) {
                         lastKnownUtilization = utilizationAfter;
                     }
+                    if (weeklyUtilizationAfter !== null) {
+                        lastKnownWeeklyUtilization = weeklyUtilizationAfter;
+                    }
 
                     // Delta is valid only when both snapshots exist and usage went up.
-                    // A negative or zero delta indicates a session reset between the two
-                    // fetches, or a duplicate event — both cases produce null delta.
                     let deltaUtilization: number | null = null;
                     if (
                         utilizationBefore !== null &&
@@ -579,6 +758,15 @@ async function initializeMonitoring(): Promise<void> {
                         utilizationAfter > utilizationBefore
                     ) {
                         deltaUtilization = utilizationAfter - utilizationBefore;
+                    }
+
+                    let deltaWeeklyUtilization: number | null = null;
+                    if (
+                        weeklyUtilizationBefore !== null &&
+                        weeklyUtilizationAfter !== null &&
+                        weeklyUtilizationAfter > weeklyUtilizationBefore
+                    ) {
+                        deltaWeeklyUtilization = weeklyUtilizationAfter - weeklyUtilizationBefore;
                     }
 
                     // Apply fresh budget to overlay state. Combine with delta update in
@@ -653,32 +841,49 @@ async function initializeMonitoring(): Promise<void> {
                         overlay.showNudge(deltaNudge, () => { dismissed.add(signalKey(deltaNudge)); });
                     }
 
-                    browser.runtime.sendMessage({
+                    safeSendMessage({
                         type: 'RECORD_TURN',
                         organizationId: orgId,
                         conversationId: convId,
                         inputTokens: turnInputTokens,
                         outputTokens: turnOutputTokens,
+                        ...(turnThinkingTokens > 0 ? { thinkingTokens: turnThinkingTokens } : {}),
+                        ...(turnToolTokens > 0 ? { toolTokens: turnToolTokens } : {}),
+                        ...(turnCacheCreation > 0 ? { cacheCreationInputTokens: turnCacheCreation } : {}),
+                        ...(turnCacheRead > 0 ? { cacheReadInputTokens: turnCacheRead } : {}),
+                        hasExactInputTokens: turnHasExactInput,
+                        hasExactOutputTokens: turnHasExactOutput,
                         model: turnModel,
                         contextPct: turnContextPct,
                         cost: turnCost,
                         topicHint: turnTopicHint,
                         deltaUtilization,
+                        deltaWeeklyUtilization,
+                        fiveHourUtilizationBefore: utilizationBefore,
+                        fiveHourUtilization: limitsAfter?.kind === 'session' ? limitsAfter.fiveHour.utilization : null,
+                        fiveHourResetsAt: limitsAfter?.kind === 'session' ? limitsAfter.fiveHour.resetsAt : null,
+                        sevenDayUtilizationBefore: weeklyUtilizationBefore,
+                        sevenDayUtilization: limitsAfter?.kind === 'session' ? limitsAfter.sevenDay.utilization : null,
+                        sevenDayResetsAt: limitsAfter?.kind === 'session' ? limitsAfter.sevenDay.resetsAt : null,
                     } satisfies RecordTurnMessage).catch((err) => {
                         console.error('[LCO-ERROR] Failed to record conversation turn:', err);
                     });
                 });
             }
 
-            browser.runtime.sendMessage({
+            safeSendMessage<StoreTokenBatchResponse>({
                 type: 'STORE_TOKEN_BATCH',
                 platform: msg.platform,
                 model: msg.model,
-                inputTokens: msg.inputTokens,
+                inputTokens: effectiveInputTokens,
                 outputTokens: msg.outputTokens,
-                stopReason: msg.stopReason ?? null,
+                ...(msg.thinkingTokens ? { thinkingTokens: msg.thinkingTokens } : {}),
+                ...(msg.toolTokens ? { toolTokens: msg.toolTokens } : {}),
+                ...(effectiveCacheCreation > 0 ? { cacheCreationInputTokens: effectiveCacheCreation } : {}),
+                ...(effectiveCacheRead > 0 ? { cacheReadInputTokens: effectiveCacheRead } : {}),
+                stopReason: msg.stopReason ?? 'completed',
             } satisfies StoreTokenBatchMessage)
-                .then((response: StoreTokenBatchResponse) => {
+                .then((response) => {
                     if (!response?.ok || !response.tabState) return;
                     state = applyStorageResponse(state, response.tabState);
                     overlay.render(state);
@@ -699,7 +904,22 @@ async function initializeMonitoring(): Promise<void> {
         }
 
         if (msg.type === 'MESSAGE_LIMIT_UPDATE') {
-            browser.runtime.sendMessage({
+            if (typeof msg.fiveHourUtilization === 'number') {
+                const now = Date.now();
+                latestSseLimits = {
+                    kind: 'session',
+                    fiveHour: {
+                        utilization: msg.fiveHourUtilization,
+                        resetsAt: msg.fiveHourResetsAt ?? new Date(now + 5 * 3600_000).toISOString(),
+                    },
+                    sevenDay: {
+                        utilization: msg.sevenDayUtilization ?? 0,
+                        resetsAt: msg.sevenDayResetsAt ?? new Date(now + 7 * 86400_000).toISOString(),
+                    },
+                    capturedAt: now,
+                };
+            }
+            safeSendMessage({
                 type: 'STORE_MESSAGE_LIMIT',
                 platform: msg.platform,
                 messageLimitUtilization: msg.messageLimitUtilization,
@@ -715,8 +935,8 @@ async function initializeMonitoring(): Promise<void> {
     window.addEventListener('message', (event) => {
         if (event.source !== window || !event.data || event.data.type !== 'LCO_TOKEN_REQ') return;
         const { id, text } = event.data;
-        browser.runtime.sendMessage({ type: 'COUNT_TOKENS', text })
-            .then((response: { count?: number }) => {
+        safeSendMessage<{ count?: number }>({ type: 'COUNT_TOKENS', text })
+            .then((response) => {
                 const count = typeof response?.count === 'number' ? response.count : 0;
                 window.postMessage({ type: 'LCO_TOKEN_RES', id, count }, window.location.origin);
             })
@@ -773,11 +993,13 @@ async function initializeMonitoring(): Promise<void> {
             // Fetch the current conversation record from storage (via background).
             let summary = '';
             if (currentConversationId && state.health) {
-                const conv = await browser.runtime.sendMessage({
-                    type: 'GET_CONVERSATION',
-                    organizationId: currentOrgId ?? '',
-                    conversationId: currentConversationId,
-                });
+                const conv = currentOrgId
+                    ? await safeSendMessage<ConversationRecord | null>({
+                        type: 'GET_CONVERSATION',
+                        organizationId: currentOrgId,
+                        conversationId: currentConversationId,
+                    })
+                    : null;
                 if (conv) {
                     summary = buildHandoffSummary({ conversation: conv, health: state.health });
                 }
@@ -1013,74 +1235,38 @@ async function initializeMonitoring(): Promise<void> {
         fileChangeListenerAttached = true;
     }
 
-    // Reset overlay, conversation state, and dismissed nudges on SPA navigation (Chrome 102+).
+    // Reset overlay, conversation state, and dismissed nudges on SPA navigation.
     // Also finalize the previous conversation and detect the new one.
-    if ('navigation' in window) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (window as any).navigation.addEventListener('navigatesuccess', () => {
-            const newId = extractConversationId(window.location.href);
+    function handleSpaNavigation(): void {
+        const newId = extractConversationId(window.location.href);
+        if (newId === currentConversationId) return;
 
-            // Finalize the old conversation if navigating to a different one.
-            if (currentConversationId && currentConversationId !== newId && currentOrgId) {
-                browser.runtime.sendMessage({
-                    type: 'FINALIZE_CONVERSATION',
-                    organizationId: currentOrgId,
-                    conversationId: currentConversationId,
-                } satisfies FinalizeConversationMessage).catch((err) => {
-                    console.error('[LCO-ERROR] Failed to finalize conversation:', err);
-                });
-            }
+        // Transitioning from /new (null) to /chat/<id>: adopt the new ID without
+        // wiping an active in-flight stream or just-completed first turn.
+        if (currentConversationId === null && newId !== null) {
             currentConversationId = newId;
-
-            // Notify background immediately so the side panel dashboard can
-            // refresh without waiting for the first RECORD_TURN of the new conversation.
-            browser.runtime.sendMessage({
+            safeSendMessage({
                 type: 'SET_ACTIVE_CONV',
                 organizationId: currentOrgId,
-                conversationId: newId ?? null,
+                conversationId: newId,
             } satisfies SetActiveConvMessage).catch(() => { /* non-critical */ });
 
-            state = { ...INITIAL_STATE };
-            convState = freshConvState();
-            cumulativeInput = 0;
-            cumulativeOutput = 0;
-            cumulativeCost = 0;
-            consecutiveShortFollowUps = 0;
-            lastDetailHeavy = false;
-            deltaHistory = [];
-            firstTurnDelta = null;
-            dismissed = new Set();
-            const thisGeneration = ++navGeneration;
-            overlay.render(state);
-            overlay.hideNudge();
-
-            // Re-discover the compose box: SPA navigation replaces the DOM.
-            // The document-level file-change listener stays attached across
-            // navigations (document.documentElement is stable), so we do not
-            // reset fileChangeListenerAttached here.
-            if (composeObserver) { composeObserver.disconnect(); composeObserver = null; }
-            if (attachmentObserver) { attachmentObserver.disconnect(); attachmentObserver = null; }
-            composeBoxRef = null;
-            composeFormRef = null;
-            attachmentMap.clear();
-            if (draftDebounceTimer) { clearTimeout(draftDebounceTimer); draftDebounceTimer = null; }
-            discoverComposeBox();
-
-            // Restore state from storage for the new conversation (if previously tracked).
-            // The generation guard prevents this callback from overwriting state if the
-            // user navigated again (or started streaming) before the fetch completed.
-            if (newId) {
+            if (!state.streaming && cumulativeInput === 0 && cumulativeOutput === 0 && currentOrgId) {
+                const thisGeneration = ++navGeneration;
                 fetchStoredRecord(currentOrgId, newId).then(record => {
                     if (!record || navGeneration !== thisGeneration) return;
                     cumulativeInput = record.totalInputTokens;
                     cumulativeOutput = record.totalOutputTokens;
                     cumulativeCost = record.estimatedCost ?? 0;
+                    const lastTurn = record.turns.at(-1);
+                    conversationHistoryTokens = lastTurn
+                        ? lastTurn.inputTokens +
+                          (lastTurn.cacheCreationInputTokens ?? 0) +
+                          (lastTurn.cacheReadInputTokens ?? 0) +
+                          lastTurn.outputTokens
+                        : 0;
                     state = applyRestoredConversation(state, record, null);
                     convState = buildConvStateFromRecord(record, state.contextPct ?? 0);
-                    // SPA navigation restore. New conversation, no live draft
-                    // text, so detail-heavy resets to false here. Model from
-                    // the stored record. The next STREAM_COMPLETE on the new
-                    // conversation will refresh both fields.
                     const health = computeHealthScore({
                         contextPct: convState.contextPct,
                         turnCount: convState.turnCount,
@@ -1092,6 +1278,94 @@ async function initializeMonitoring(): Promise<void> {
                     overlay.render(state);
                 });
             }
-        });
+            return;
+        }
+
+        // Finalize the old conversation if navigating to a different one.
+        if (currentConversationId && currentConversationId !== newId && currentOrgId) {
+            safeSendMessage({
+                type: 'FINALIZE_CONVERSATION',
+                organizationId: currentOrgId,
+                conversationId: currentConversationId,
+            } satisfies FinalizeConversationMessage).catch((err) => {
+                console.error('[LCO-ERROR] Failed to finalize conversation:', err);
+            });
+        }
+        currentConversationId = newId;
+
+        // Notify background immediately so the side panel dashboard can
+        // refresh without waiting for the first RECORD_TURN of the new conversation.
+        safeSendMessage({
+            type: 'SET_ACTIVE_CONV',
+            organizationId: currentOrgId,
+            conversationId: newId ?? null,
+        } satisfies SetActiveConvMessage).catch(() => { /* non-critical */ });
+
+        state = { ...INITIAL_STATE };
+        convState = freshConvState();
+        cumulativeInput = 0;
+        cumulativeOutput = 0;
+        cumulativeCost = 0;
+        conversationHistoryTokens = 0;
+        consecutiveShortFollowUps = 0;
+        lastDetailHeavy = false;
+        deltaHistory = [];
+        firstTurnDelta = null;
+        dismissed = new Set();
+        const thisGeneration = ++navGeneration;
+        overlay.render(state);
+        overlay.hideNudge();
+
+        // Re-discover the compose box: SPA navigation replaces the DOM.
+        // The document-level file-change listener stays attached across
+        // navigations (document.documentElement is stable), so we do not
+        // reset fileChangeListenerAttached here.
+        if (composeObserver) { composeObserver.disconnect(); composeObserver = null; }
+        if (attachmentObserver) { attachmentObserver.disconnect(); attachmentObserver = null; }
+        composeBoxRef = null;
+        composeFormRef = null;
+        attachmentMap.clear();
+        if (draftDebounceTimer) { clearTimeout(draftDebounceTimer); draftDebounceTimer = null; }
+        discoverComposeBox();
+
+        // Restore state from storage for the new conversation (if previously tracked).
+        // The generation guard prevents this callback from overwriting state if the
+        // user navigated again (or started streaming) before the fetch completed.
+        if (newId) {
+            fetchStoredRecord(currentOrgId, newId).then(record => {
+                if (!record || navGeneration !== thisGeneration) return;
+                cumulativeInput = record.totalInputTokens;
+                cumulativeOutput = record.totalOutputTokens;
+                cumulativeCost = record.estimatedCost ?? 0;
+                const lastTurn = record.turns.at(-1);
+                conversationHistoryTokens = lastTurn
+                    ? lastTurn.inputTokens +
+                      (lastTurn.cacheCreationInputTokens ?? 0) +
+                      (lastTurn.cacheReadInputTokens ?? 0) +
+                      lastTurn.outputTokens
+                    : 0;
+                state = applyRestoredConversation(state, record, null);
+                convState = buildConvStateFromRecord(record, state.contextPct ?? 0);
+                // SPA navigation restore. New conversation, no live draft
+                // text, so detail-heavy resets to false here. Model from
+                // the stored record. The next STREAM_COMPLETE on the new
+                // conversation will refresh both fields.
+                const health = computeHealthScore({
+                    contextPct: convState.contextPct,
+                    turnCount: convState.turnCount,
+                    growthRate: computeGrowthRate(convState.contextHistory),
+                    model: convState.model,
+                    isDetailHeavy: false,
+                });
+                state = { ...state, health };
+                overlay.render(state);
+            });
+        }
     }
+
+    if ('navigation' in window) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (window as any).navigation.addEventListener('navigatesuccess', handleSpaNavigation);
+    }
+    window.addEventListener('popstate', handleSpaNavigation);
 }

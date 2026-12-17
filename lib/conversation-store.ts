@@ -13,6 +13,10 @@ export interface TurnRecord {
     turnNumber: number;
     inputTokens: number;
     outputTokens: number;
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
     model: string;
     contextPct: number;
     cost: number | null;
@@ -24,6 +28,8 @@ export interface TurnRecord {
      * Optional for backwards compatibility with records written before LCO-34.
      */
     deltaUtilization?: number | null;
+    /** 7-day weekly utilization consumed by this turn, in percentage points. */
+    deltaWeeklyUtilization?: number | null;
 }
 
 /**
@@ -37,10 +43,80 @@ export interface UsageDelta {
     model: string;
     inputTokens: number;
     outputTokens: number;
-    /** 5-hour session utilization consumed, in percentage points. Always > 0 when stored. */
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
+    /** 5-hour session utilization consumed, in percentage points. */
     deltaUtilization: number;
+    /** 7-day weekly utilization consumed, in percentage points (when measurable). */
+    deltaWeeklyUtilization?: number | null;
     cost: number | null;
     timestamp: number;
+}
+
+export interface WindowModelStats {
+    inputTokens: number;
+    outputTokens: number;
+    thinkingTokens: number;
+    toolTokens: number;
+    cacheCreationInputTokens: number;
+    cacheReadInputTokens: number;
+    turns: number;
+    costUsd: number;
+}
+
+export interface WindowLedgerEntry {
+    /** ISO 8601 resets_at timestamp uniquely identifying this rolling window cycle. */
+    resetsAt: string;
+    /** Utilization % observed right before the first recorded turn in this cycle. */
+    initialUtilization: number;
+    /** Most recent utilization % observed in this cycle. */
+    latestUtilization: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    totalThinkingTokens: number;
+    totalToolTokens: number;
+    totalCacheCreationTokens: number;
+    totalCacheReadTokens: number;
+    totalEstimatedCostUsd: number;
+    turnCount: number;
+    byModel: Record<string, WindowModelStats>;
+    updatedAt: number;
+}
+
+export interface WindowTokenLedger {
+    fiveHour: WindowLedgerEntry | null;
+    sevenDay: WindowLedgerEntry | null;
+    fiveHourHistory: WindowLedgerEntry[];
+    sevenDayHistory: WindowLedgerEntry[];
+}
+
+/**
+ * Per-turn usage log recording tokens alongside before/after 5h and 7d utilization %.
+ * Kept for every completed turn (even when delta is 0%) for exact calibration & CSV/JSON export.
+ */
+export interface TurnUsageLogEntry {
+    timestamp: number;
+    conversationId: string;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    thinkingTokens: number;
+    toolTokens: number;
+    cacheCreationInputTokens: number;
+    cacheReadInputTokens: number;
+    hasExactInputTokens: boolean;
+    hasExactOutputTokens: boolean;
+    costUsd: number | null;
+    fiveHourPctBefore: number | null;
+    fiveHourPctAfter: number | null;
+    fiveHourDeltaPct: number | null;
+    fiveHourResetsAt: string | null;
+    sevenDayPctBefore: number | null;
+    sevenDayPctAfter: number | null;
+    sevenDayDeltaPct: number | null;
+    sevenDayResetsAt: string | null;
 }
 
 /**
@@ -100,6 +176,9 @@ export interface DailySummary {
     totalTurns: number;
     totalInputTokens: number;
     totalOutputTokens: number;
+    totalThinkingTokens?: number;
+    totalCacheReadTokens?: number;
+    totalCacheCreationTokens?: number;
     estimatedCost: number | null;
     avgPeakContextPct: number;
     criticalConversations: number;
@@ -157,6 +236,10 @@ function usageDeltasKey(accountId: string): string { assertAccountId(accountId);
 // Reset by clearUsageBudgetSnapshots on weekly-cap reset detection in background.ts.
 // Exported so content scripts can read the key directly without going through setStorage.
 export function usageBudgetSnapshotsKey(accountId: string): string { assertAccountId(accountId); return `usageBudgetSnapshots:${accountId}`; }
+export const MAX_WINDOW_LEDGER_HISTORY = 14;
+export function windowLedgerKey(accountId: string): string { assertAccountId(accountId); return `windowLedger:${accountId}`; }
+export const MAX_USAGE_TURN_LOG = 1000;
+export function usageTurnLogKey(accountId: string): string { assertAccountId(accountId); return `usageTurnLog:${accountId}`; }
 
 // Legacy (pre-account-isolation) key builders for read-through migration.
 function legacyConvKey(convId: string): string { return `conv:${convId}`; }
@@ -376,6 +459,7 @@ export async function recordTurn(
         // Update DNA with the new topic hint (if provided and non-empty).
         const dna = { ...existing.dna };
         if (topicHint) {
+            if (!dna.subject) dna.subject = topicHint;
             dna.lastContext = topicHint;
             dna.hints = [topicHint, ...dna.hints].slice(0, MAX_DNA_HINTS);
         }
@@ -534,6 +618,9 @@ export async function computeDailySummary(accountId: string, date: string): Prom
     let totalTurns = 0;
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
+    let totalThinkingTokens = 0;
+    let totalCacheReadTokens = 0;
+    let totalCacheCreationTokens = 0;
     let totalCost: number | null = null;
     let peakContextSum = 0;
     let criticalConversations = 0;
@@ -555,6 +642,9 @@ export async function computeDailySummary(accountId: string, date: string): Prom
         for (const t of dayTurns) {
             totalInputTokens += t.inputTokens;
             totalOutputTokens += t.outputTokens;
+            totalThinkingTokens += t.thinkingTokens ?? 0;
+            totalCacheReadTokens += t.cacheReadInputTokens ?? 0;
+            totalCacheCreationTokens += t.cacheCreationInputTokens ?? 0;
             if (t.cost !== null) totalCost = (totalCost ?? 0) + t.cost;
 
             const entry = modelMap.get(t.model) ?? { convs: new Set(), input: 0, output: 0, cost: null };
@@ -586,6 +676,9 @@ export async function computeDailySummary(accountId: string, date: string): Prom
         totalTurns,
         totalInputTokens,
         totalOutputTokens,
+        totalThinkingTokens,
+        totalCacheReadTokens,
+        totalCacheCreationTokens,
         estimatedCost: totalCost,
         avgPeakContextPct: conversationCount > 0 ? peakContextSum / conversationCount : 0,
         criticalConversations,
@@ -869,4 +962,225 @@ export async function getUsageBudgetSnapshots(accountId: string): Promise<UsageB
 export async function clearUsageBudgetSnapshots(accountId: string): Promise<void> {
     const key = usageBudgetSnapshotsKey(accountId);
     await store().set({ [key]: [] });
+}
+
+// ── Window Token Ledger (5h & 7d cumulative calibration) ───────────────────────
+
+export interface WindowLedgerTurnInput {
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
+    costUsd: number | null;
+    fiveHourResetsAt?: string | null;
+    fiveHourUtilization?: number | null;
+    fiveHourDelta?: number | null;
+    sevenDayResetsAt?: string | null;
+    sevenDayUtilization?: number | null;
+    sevenDayDelta?: number | null;
+    timestamp?: number;
+}
+
+function emptyWindowLedger(): WindowTokenLedger {
+    return {
+        fiveHour: null,
+        sevenDay: null,
+        fiveHourHistory: [],
+        sevenDayHistory: [],
+    };
+}
+
+function updateSingleWindowEntry(
+    current: WindowLedgerEntry | null,
+    history: WindowLedgerEntry[],
+    resetsAt: string,
+    utilization: number,
+    delta: number | null | undefined,
+    turn: WindowLedgerTurnInput,
+    now: number,
+): { current: WindowLedgerEntry; history: WindowLedgerEntry[] } {
+    let nextHistory = history;
+    let entry = current;
+
+    // Detect window rollover by resetsAt change, tolerating ±120s API jitter.
+    if (entry && entry.resetsAt !== resetsAt) {
+        const prevMs = Date.parse(entry.resetsAt);
+        const nextMs = Date.parse(resetsAt);
+        const isJitter = Number.isFinite(prevMs) && Number.isFinite(nextMs) && Math.abs(nextMs - prevMs) <= 120_000;
+        if (!isJitter) {
+            if (entry.turnCount > 0) {
+                nextHistory = [...history, entry].slice(-MAX_WINDOW_LEDGER_HISTORY);
+            }
+            entry = null;
+        }
+    }
+
+    if (!entry) {
+        // Estimate the utilization right before this turn so the first turn's delta counts.
+        const initialUtil =
+            typeof delta === 'number' && delta > 0
+                ? Math.max(0, utilization - delta)
+                : utilization;
+        entry = {
+            resetsAt,
+            initialUtilization: initialUtil,
+            latestUtilization: utilization,
+            totalInputTokens: 0,
+            totalOutputTokens: 0,
+            totalThinkingTokens: 0,
+            totalToolTokens: 0,
+            totalCacheCreationTokens: 0,
+            totalCacheReadTokens: 0,
+            totalEstimatedCostUsd: 0,
+            turnCount: 0,
+            byModel: {},
+            updatedAt: now,
+        };
+    }
+
+    const thinking = turn.thinkingTokens ?? 0;
+    const tool = turn.toolTokens ?? 0;
+    const cacheWrite = turn.cacheCreationInputTokens ?? 0;
+    const cacheRead = turn.cacheReadInputTokens ?? 0;
+    const cost = turn.costUsd ?? 0;
+
+    const existingModel = entry.byModel[turn.model] ?? {
+        inputTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        toolTokens: 0,
+        cacheCreationInputTokens: 0,
+        cacheReadInputTokens: 0,
+        turns: 0,
+        costUsd: 0,
+    };
+
+    const updatedEntry: WindowLedgerEntry = {
+        ...entry,
+        latestUtilization: Math.max(entry.latestUtilization, utilization),
+        totalInputTokens: entry.totalInputTokens + turn.inputTokens,
+        totalOutputTokens: entry.totalOutputTokens + turn.outputTokens,
+        totalThinkingTokens: entry.totalThinkingTokens + thinking,
+        totalToolTokens: entry.totalToolTokens + tool,
+        totalCacheCreationTokens: entry.totalCacheCreationTokens + cacheWrite,
+        totalCacheReadTokens: entry.totalCacheReadTokens + cacheRead,
+        totalEstimatedCostUsd: entry.totalEstimatedCostUsd + cost,
+        turnCount: entry.turnCount + 1,
+        byModel: {
+            ...entry.byModel,
+            [turn.model]: {
+                inputTokens: existingModel.inputTokens + turn.inputTokens,
+                outputTokens: existingModel.outputTokens + turn.outputTokens,
+                thinkingTokens: existingModel.thinkingTokens + thinking,
+                toolTokens: existingModel.toolTokens + tool,
+                cacheCreationInputTokens: existingModel.cacheCreationInputTokens + cacheWrite,
+                cacheReadInputTokens: existingModel.cacheReadInputTokens + cacheRead,
+                turns: existingModel.turns + 1,
+                costUsd: existingModel.costUsd + cost,
+            },
+        },
+        updatedAt: now,
+    };
+
+    return { current: updatedEntry, history: nextHistory };
+}
+
+/** Read the per-account 5-hour and 7-day window token ledger. */
+export async function getWindowTokenLedger(accountId: string): Promise<WindowTokenLedger> {
+    const key = windowLedgerKey(accountId);
+    const data = await store().get(key);
+    const raw = data[key];
+    if (!raw || typeof raw !== 'object') return emptyWindowLedger();
+    const parsed = raw as Partial<WindowTokenLedger>;
+    return {
+        fiveHour: parsed.fiveHour ?? null,
+        sevenDay: parsed.sevenDay ?? null,
+        fiveHourHistory: Array.isArray(parsed.fiveHourHistory) ? parsed.fiveHourHistory : [],
+        sevenDayHistory: Array.isArray(parsed.sevenDayHistory) ? parsed.sevenDayHistory : [],
+    };
+}
+
+/** Record a completed turn into the active 5-hour and 7-day window ledgers. */
+export async function recordWindowLedgerTurn(
+    accountId: string,
+    turn: WindowLedgerTurnInput,
+): Promise<WindowTokenLedger> {
+    const ledger = await getWindowTokenLedger(accountId);
+    const now = turn.timestamp ?? Date.now();
+    let changed = false;
+
+    if (
+        typeof turn.fiveHourResetsAt === 'string' &&
+        turn.fiveHourResetsAt.length > 0 &&
+        typeof turn.fiveHourUtilization === 'number' &&
+        Number.isFinite(turn.fiveHourUtilization)
+    ) {
+        const next = updateSingleWindowEntry(
+            ledger.fiveHour,
+            ledger.fiveHourHistory,
+            turn.fiveHourResetsAt,
+            turn.fiveHourUtilization,
+            turn.fiveHourDelta,
+            turn,
+            now,
+        );
+        ledger.fiveHour = next.current;
+        ledger.fiveHourHistory = next.history;
+        changed = true;
+    }
+
+    if (
+        typeof turn.sevenDayResetsAt === 'string' &&
+        turn.sevenDayResetsAt.length > 0 &&
+        typeof turn.sevenDayUtilization === 'number' &&
+        Number.isFinite(turn.sevenDayUtilization)
+    ) {
+        const next = updateSingleWindowEntry(
+            ledger.sevenDay,
+            ledger.sevenDayHistory,
+            turn.sevenDayResetsAt,
+            turn.sevenDayUtilization,
+            turn.sevenDayDelta,
+            turn,
+            now,
+        );
+        ledger.sevenDay = next.current;
+        ledger.sevenDayHistory = next.history;
+        changed = true;
+    }
+
+    if (changed) {
+        const key = windowLedgerKey(accountId);
+        await store().set({ [key]: ledger });
+    }
+
+    return ledger;
+}
+
+// ── Per-Turn Usage Log (for exact 5h/7d analysis & CSV/JSON export) ───────────
+
+export async function appendUsageTurnLog(
+    accountId: string,
+    entry: TurnUsageLogEntry,
+): Promise<void> {
+    const key = usageTurnLogKey(accountId);
+    const data = await store().get(key);
+    const existing = data[key];
+    const records: TurnUsageLogEntry[] = Array.isArray(existing) ? existing as TurnUsageLogEntry[] : [];
+    records.push(entry);
+    const overflow = records.length - MAX_USAGE_TURN_LOG;
+    if (overflow > 0) {
+        records.splice(0, overflow);
+    }
+    await store().set({ [key]: records });
+}
+
+export async function getUsageTurnLog(accountId: string): Promise<TurnUsageLogEntry[]> {
+    const key = usageTurnLogKey(accountId);
+    const data = await store().get(key);
+    const records = data[key];
+    return Array.isArray(records) ? records as TurnUsageLogEntry[] : [];
 }

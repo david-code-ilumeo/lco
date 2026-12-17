@@ -185,7 +185,7 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     if (turnCount <= FRESH_SESSION_TURN_CEIL && contextPct < FRESH_SESSION_CONTEXT_CEIL) {
         return {
             level: 'healthy',
-            label: 'Healthy',
+            label: 'Saudável',
             coaching: getRotCoaching(model, contextPct, isDetailHeavy),
             contextPct,
         };
@@ -202,7 +202,7 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     if (zone === 'in-rot') {
         return {
             level: 'critical',
-            label: 'Critical',
+            label: 'Crítico',
             coaching: getRotCoaching(model, contextPct, isDetailHeavy),
             contextPct,
         };
@@ -217,8 +217,8 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     if (zone === 'approaching' && turnCount > TURN_DEGRADING_CEIL) {
         return {
             level: 'critical',
-            label: 'Critical',
-            coaching: `${turnCount} turns deep on ${profile.label}. Earlier details are likely missing from recall. Start a new chat.`,
+            label: 'Crítico',
+            coaching: `${turnCount} turnos no ${profile.label}. Detalhes anteriores provavelmente já foram perdidos. Inicie um novo chat.`,
             contextPct,
         };
     }
@@ -229,7 +229,7 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     if (zone === 'approaching') {
         return {
             level: 'degrading',
-            label: 'Degrading',
+            label: 'Degradando',
             coaching: getRotCoaching(model, contextPct, isDetailHeavy),
             contextPct,
         };
@@ -253,11 +253,11 @@ export function computeHealthScore(input: HealthInput): HealthScore {
         // growthRate=9pp/turn -> 0.22 -> 0). Show "1 message" instead.
         const rawRemaining = Math.round(headroom / growthRate);
         const remaining = Math.max(1, rawRemaining);
-        const target = remaining === 1 ? 'message' : 'messages';
+        const target = remaining === 1 ? 'mensagem' : 'mensagens';
         return {
             level: 'degrading',
-            label: 'Degrading',
-            coaching: `Filling fast on ${profile.label}. About ${remaining} ${target} until the rot zone.`,
+            label: 'Degradando',
+            coaching: `Enchendo rápido no ${profile.label}. Cerca de ${remaining} ${target} até a zona de degradação.`,
             contextPct,
         };
     }
@@ -268,8 +268,8 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     if (turnCount > TURN_CRITICAL_CEIL) {
         return {
             level: 'degrading',
-            label: 'Degrading',
-            coaching: 'Long conversation. Starting fresh often gives sharper responses.',
+            label: 'Degradando',
+            coaching: 'Conversa longa. Começar uma nova conversa costuma dar respostas mais precisas.',
             contextPct,
         };
     }
@@ -286,8 +286,8 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     if (contextPct >= turnAwareWarnFloor && turnCount > TURN_HEALTHY_CEIL && contextPct > LOW_CONTEXT_REASSURANCE_CEIL) {
         return {
             level: 'degrading',
-            label: 'Degrading',
-            coaching: `${turnCount} turns into ${profile.label}. Earlier details may be fading; consider starting fresh soon.`,
+            label: 'Degradando',
+            coaching: `${turnCount} turnos no ${profile.label}. Detalhes anteriores podem estar se perdendo; considere iniciar um novo chat em breve.`,
             contextPct,
         };
     }
@@ -297,7 +297,7 @@ export function computeHealthScore(input: HealthInput): HealthScore {
     // (returns "X% of {label}'s {window} window used. Plenty of room.").
     return {
         level: 'healthy',
-        label: 'Healthy',
+        label: 'Saudável',
         coaching: getRotCoaching(model, contextPct, isDetailHeavy),
         contextPct,
     };

@@ -81,7 +81,7 @@ const DEFAULT_CAPS: ImageCaps = { maxLongPx: 1568, maxTokens: 1568 };
 const TOKENS_PER_PIXEL_DIVISOR = 750;
 
 function imageCaps(model: string): ImageCaps {
-    if (model.startsWith('claude-opus-4-7')) return OPUS_4_7_CAPS;
+    if (model.startsWith('claude-opus-4-7') || model.startsWith('claude-opus-5') || model.startsWith('claude-fable-5')) return OPUS_4_7_CAPS;
     return DEFAULT_CAPS;
 }
 
@@ -189,13 +189,13 @@ export function computeAttachmentCost(
                 breakdown.push({
                     kind: 'image',
                     tokens: 0,
-                    label: `image ${dims}`,
+                    label: `imagem ${dims}`,
                     unknown: true,
                 });
             } else {
                 totalLow += tokens;
                 totalHigh += tokens;
-                breakdown.push({ kind: 'image', tokens, label: `image ${dims}` });
+                breakdown.push({ kind: 'image', tokens, label: `imagem ${dims}` });
             }
         } else {
             hasPdf = true;
@@ -205,7 +205,7 @@ export function computeAttachmentCost(
                 breakdown.push({
                     kind: 'pdf',
                     tokens: 0,
-                    label: 'PDF (page count unavailable)',
+                    label: 'PDF (contagem de páginas indisponível)',
                     unknown: true,
                 });
                 continue;
@@ -214,7 +214,7 @@ export function computeAttachmentCost(
             const range = computePdfTokenRange(att.pageCount);
             totalLow += range.low;
             totalHigh += range.high;
-            const pageLabel = att.pageCount === 1 ? '1 page' : `${att.pageCount} pages`;
+            const pageLabel = att.pageCount === 1 ? '1 página' : `${att.pageCount} páginas`;
             breakdown.push({
                 kind: 'pdf',
                 tokens: range.low,
@@ -227,7 +227,7 @@ export function computeAttachmentCost(
     if (pdfPageTotal > 0) {
         const cap = pdfPageLimit(model);
         if (pdfPageTotal > cap) {
-            warnings.push(`${pdfPageTotal} PDF pages exceeds the ${cap}-page limit on this model. Split into sections.`);
+            warnings.push(`${pdfPageTotal} páginas de PDF excedem o limite de ${cap} páginas neste modelo. Divida em partes.`);
         }
     }
 
@@ -237,8 +237,8 @@ export function computeAttachmentCost(
     for (const att of attachments) totalBytes += att.fileSize;
     if (totalBytes > REQUEST_SIZE_WARN_BYTES) {
         const mb = (totalBytes / (1024 * 1024)).toFixed(1);
-        const status = totalBytes > REQUEST_SIZE_HARD_BYTES ? 'exceeds' : 'is approaching';
-        warnings.push(`Attachments total ${mb} MB; ${status} Anthropic's 32 MB request limit. Send fewer or smaller files.`);
+        const status = totalBytes > REQUEST_SIZE_HARD_BYTES ? 'excede' : 'está próximo do';
+        warnings.push(`Os anexos somam ${mb} MB; isso ${status} limite de 32 MB da Anthropic. Envie menos arquivos ou arquivos menores.`);
     }
 
     return {

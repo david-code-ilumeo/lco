@@ -102,18 +102,18 @@ export async function showEnableBanner(): Promise<void> {
 
     const title = document.createElement('span');
     title.className = 'lco-banner-title';
-    title.textContent = 'Enable Saar on Claude?';
+    title.textContent = 'Ativar Monitor ILUMEO no Claude?';
 
     const subtitle = document.createElement('span');
     subtitle.className = 'lco-banner-subtitle';
-    subtitle.textContent = 'All counting happens in your browser.';
+    subtitle.textContent = 'Toda a contagem acontece no seu navegador.';
 
     textWrap.appendChild(title);
     textWrap.appendChild(subtitle);
 
     const enableBtn = document.createElement('button');
     enableBtn.className = 'lco-banner-enable';
-    enableBtn.textContent = 'Enable';
+    enableBtn.textContent = 'Ativar';
     enableBtn.style.cssText = [
         'border:none',
         'border-radius:6px',
@@ -128,7 +128,7 @@ export async function showEnableBanner(): Promise<void> {
 
     const dismissBtn = document.createElement('button');
     dismissBtn.className = 'lco-banner-dismiss';
-    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.textContent = 'Dispensar';
     dismissBtn.style.cssText = [
         'background:transparent',
         'border:none',

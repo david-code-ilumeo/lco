@@ -26,7 +26,7 @@ export interface OverlayHandle {
 }
 
 function fmt(n: number): string {
-    return n.toLocaleString('en-US');
+    return n.toLocaleString('pt-BR');
 }
 
 function fmtCost(c: number | null): string {
@@ -56,15 +56,15 @@ function formatDraftValue(draft: PreSubmitEstimate): string {
     const high = draft.estimatedTokensHigh;
     const tokensText = low === high
         ? `~${fmtTokensCompact(low)} tokens`
-        : `~${fmtTokensCompact(low)} to ${fmtTokensCompact(high)} tokens`;
+        : `~${fmtTokensCompact(low)} a ${fmtTokensCompact(high)} tokens`;
 
     if (draft.estimatedSessionPct === null) return tokensText;
 
     const pctLow = draft.estimatedSessionPct;
     const pctHigh = draft.estimatedSessionPctHigh ?? pctLow;
     const pctText = Math.abs(pctHigh - pctLow) < 0.05
-        ? `~${pctLow.toFixed(1)}% of session`
-        : `~${pctLow.toFixed(1)}% to ${pctHigh.toFixed(1)}% of session`;
+        ? `~${pctLow.toFixed(1)}% da sessão`
+        : `~${pctLow.toFixed(1)}% a ${pctHigh.toFixed(1)}% da sessão`;
 
     return `${tokensText}  ${pctText}`;
 }
@@ -77,9 +77,9 @@ function formatDraftValue(draft: PreSubmitEstimate): string {
 function formatBreakdownLine(item: AttachmentBreakdownItem): string {
     if (item.unknown) return `${item.label} (?)`;
     if (item.tokensHigh !== undefined && item.tokensHigh !== item.tokens) {
-        return `+${fmtTokensCompact(item.tokens)} to ${fmtTokensCompact(item.tokensHigh)} from ${item.label}`;
+        return `+${fmtTokensCompact(item.tokens)} a ${fmtTokensCompact(item.tokensHigh)} de ${item.label}`;
     }
-    return `+${fmtTokensCompact(item.tokens)} from ${item.label}`;
+    return `+${fmtTokensCompact(item.tokens)} de ${item.label}`;
 }
 
 /**
@@ -99,8 +99,8 @@ function formatContextProjection(
         : `${Math.round(windowSize / 1000)}k`;
     const lowR = Math.round(low);
     const highR = Math.round(high);
-    if (lowR === highR) return `~${lowR}% of ${ctxK} context`;
-    return `~${lowR}% to ${highR}% of ${ctxK} context`;
+    if (lowR === highR) return `~${lowR}% do contexto de ${ctxK}`;
+    return `~${lowR}% a ${highR}% do contexto de ${ctxK}`;
 }
 
 export function createOverlay(): OverlayHandle {
@@ -173,7 +173,15 @@ export function createOverlay(): OverlayHandle {
 
         const title = document.createElement('span');
         title.className = 'lco-title';
-        title.textContent = 'SAAR';
+        title.innerHTML =
+            '<svg width="16" height="14" viewBox="0 0 18 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="vertical-align:middle;margin-right:6px" aria-hidden="true">' +
+            '<rect y="0" width="9" height="1.8" rx="0.9" fill="#F97316"/>' +
+            '<rect y="2.8" width="11" height="1.8" rx="0.9" fill="#F97316"/>' +
+            '<rect y="5.6" width="16" height="1.8" rx="0.9" fill="#F97316"/>' +
+            '<rect y="8.4" width="12" height="1.8" rx="0.9" fill="#F97316"/>' +
+            '<rect y="11.2" width="7" height="1.8" rx="0.9" fill="#F97316"/>' +
+            '<rect y="14" width="13" height="1.8" rx="0.9" fill="#F97316"/>' +
+            '</svg><span>ILUMEO</span>';
 
         const costMini = document.createElement('span');
         costMini.className = 'lco-cost-mini';
@@ -202,7 +210,7 @@ export function createOverlay(): OverlayHandle {
         elDraftRow = draftRow;
         const lblDraft = document.createElement('span');
         lblDraft.className = 'lco-label';
-        lblDraft.textContent = 'draft';
+        lblDraft.textContent = 'rascunho';
         const valDraft = document.createElement('span');
         valDraft.className = 'lco-value';
         elDraftValue = valDraft;
@@ -232,7 +240,7 @@ export function createOverlay(): OverlayHandle {
         const draftDisclosure = document.createElement('div');
         draftDisclosure.className = 'lco-draft-disclosure';
         draftDisclosure.style.display = 'none';
-        draftDisclosure.textContent = 'PDFs with charts or images may cost more.';
+        draftDisclosure.textContent = 'PDFs com gráficos ou imagens podem custar mais.';
         elDraftDisclosure = draftDisclosure;
         body.appendChild(draftDisclosure);
 
@@ -264,7 +272,7 @@ export function createOverlay(): OverlayHandle {
         rowLast.className = 'lco-row';
         const lblLast = document.createElement('span');
         lblLast.className = 'lco-label';
-        lblLast.textContent = 'this reply';
+        lblLast.textContent = 'esta resposta';
         const valLast = document.createElement('span');
         valLast.className = 'lco-value lco-accent';
         valLast.textContent = '—';
@@ -318,7 +326,7 @@ export function createOverlay(): OverlayHandle {
         // "Start fresh" button (visible when Degrading or Critical)
         const freshBtn = document.createElement('button');
         freshBtn.className = 'lco-start-fresh';
-        freshBtn.textContent = 'Start fresh';
+        freshBtn.textContent = 'Nova conversa';
         freshBtn.style.display = 'none';
         freshBtn.addEventListener('click', () => {
             if (startFreshCallback) startFreshCallback();
@@ -340,7 +348,7 @@ export function createOverlay(): OverlayHandle {
         limitTrack.appendChild(limitFill);
         const limitLabel = document.createElement('span');
         limitLabel.className = 'lco-bar-label';
-        limitLabel.textContent = '—% limit';
+        limitLabel.textContent = '—% limite';
         elLimitLabel = limitLabel;
         limitRow.appendChild(limitTrack);
         limitRow.appendChild(limitLabel);
@@ -360,7 +368,7 @@ export function createOverlay(): OverlayHandle {
         weeklyTrack.appendChild(weeklyFill);
         const weeklyLabel = document.createElement('span');
         weeklyLabel.className = 'lco-bar-label';
-        weeklyLabel.textContent = '—% weekly';
+        weeklyLabel.textContent = '—% semanal';
         elWeeklyLabel = weeklyLabel;
         weeklyRow.appendChild(weeklyTrack);
         weeklyRow.appendChild(weeklyLabel);
@@ -411,7 +419,7 @@ export function createOverlay(): OverlayHandle {
         elNudgeMsg = nudgeMsg;
         const nudgeDismiss = document.createElement('button');
         nudgeDismiss.className = 'lco-nudge-dismiss';
-        nudgeDismiss.setAttribute('aria-label', 'Dismiss');
+        nudgeDismiss.setAttribute('aria-label', 'Dispensar');
         nudgeDismiss.textContent = '×';
         elNudgeDismiss = nudgeDismiss;
         nudge.appendChild(nudgeMsg);
@@ -533,12 +541,12 @@ export function createOverlay(): OverlayHandle {
             // credit utilization on that tier.
             // Falls back to token/cost display when delta has not yet resolved.
             if (state.lastDeltaUtilization !== null) {
-                const window = state.usageBudget?.kind === 'credit' ? 'monthly' : 'session';
+                const window = state.usageBudget?.kind === 'credit' ? 'do mês' : 'da sessão';
                 elCurrentRequest.textContent =
-                    `${state.lastDeltaUtilization.toFixed(1)}% of ${window} · ${fmtCost(cost)}`;
+                    `${state.lastDeltaUtilization.toFixed(1)}% ${window} · ${fmtCost(cost)}`;
             } else {
                 elCurrentRequest.textContent =
-                    `~${fmt(inputTokens)} in · ~${fmt(outputTokens)} out · ${fmtCost(cost)}`;
+                    `~${fmt(inputTokens)} ent · ~${fmt(outputTokens)} saí · ${fmtCost(cost)}`;
             }
         }
 
@@ -593,7 +601,7 @@ export function createOverlay(): OverlayHandle {
             if (visible) {
                 const pct = Math.min(state.messageLimitUtilization! * 100, 100);
                 elLimitFill.style.transform = `scaleX(${pct / 100})`;
-                elLimitLabel.textContent = `${pct.toFixed(0)}% limit`;
+                elLimitLabel.textContent = `${pct.toFixed(0)}% limite`;
             }
         }
 
@@ -609,7 +617,7 @@ export function createOverlay(): OverlayHandle {
                 const pct = Math.min(Math.max(budget.weeklyPct, 0), 100);
                 elWeeklyFill.style.transform = `scaleX(${pct / 100})`;
                 elWeeklyFill.className = `lco-bar-fill lco-bar-fill--${classifyZone(pct)}`;
-                elWeeklyLabel.textContent = `${Math.round(pct)}% weekly`;
+                elWeeklyLabel.textContent = `${Math.round(pct)}% semanal`;
             }
         }
 
@@ -618,7 +626,7 @@ export function createOverlay(): OverlayHandle {
             // ETA is only shown on session-tier budget: guard against credit/null budget.
             const budgetIsSession = state.usageBudget?.kind === 'session';
             if (eta !== null && budgetIsSession) {
-                elWeeklyEta.textContent = `~${formatEtaLabel(eta.etaTimestamp)} at this pace`;
+                elWeeklyEta.textContent = `~${formatEtaLabel(eta.etaTimestamp)} neste ritmo`;
                 elWeeklyEta.style.display = '';
             } else {
                 elWeeklyEta.style.display = 'none';
@@ -631,7 +639,7 @@ export function createOverlay(): OverlayHandle {
         if (elSession && sessionVisible) {
             const { requestCount, totalInputTokens, totalOutputTokens, totalCost } = state.session;
             const total = totalInputTokens + totalOutputTokens;
-            const turnLabel = requestCount === 1 ? 'turn' : 'turns';
+            const turnLabel = requestCount === 1 ? 'turno' : 'turnos';
             elSession.textContent =
                 `${requestCount} ${turnLabel} · ~${fmt(total)} tok · ${fmtCost(totalCost)}`;
         }

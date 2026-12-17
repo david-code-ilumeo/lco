@@ -34,6 +34,9 @@ export default function App() {
         conversations,
         budget,
         isClaudeTab,
+        windowCapEstimate,
+        windowLedger,
+        usageTurnLog,
         weeklyEta,
         spendTrajectory,
         topSpendConversations,
@@ -78,7 +81,7 @@ export default function App() {
         return (
             <div className="lco-dash">
                 <Header onOpenSettings={() => setSettingsOpen(true)} />
-                <div className="lco-dash-loading">Loading...</div>
+                <div className="lco-dash-loading">Carregando...</div>
             </div>
         );
     }
@@ -91,8 +94,8 @@ export default function App() {
                 budget prop lets the card label dollar amounts as approximate
                 on flat-rate plans (Pro/Max/Free) where the figure is API-
                 equivalent rather than a real charge. */}
-            <CollapsibleSection title="Today" storageKey="today" defaultOpen>
-                <TodayCard summary={today} budget={budget} />
+            <CollapsibleSection title="Hoje" storageKey="today" defaultOpen>
+                <TodayCard summary={today} budget={budget} turnLog={usageTurnLog} />
             </CollapsibleSection>
 
             {/* Non-Claude tab banner: explains why Usage Budget is empty.
@@ -100,7 +103,7 @@ export default function App() {
                 Today and History remain fully usable below this banner. */}
             {!isClaudeTab && (
                 <p className="lco-dash-not-claude-banner">
-                    Open a Claude conversation to see live usage data
+                    Abra uma conversa no Claude para ver os dados de uso em tempo real
                 </p>
             )}
 
@@ -108,23 +111,26 @@ export default function App() {
                 (cleared by useDashboardData); UsageBudgetCard branches on the
                 tier variant (session/credit/unsupported) and chooses the
                 empty-state copy from `isClaudeTab`. */}
-            <CollapsibleSection title="Usage Budget" storageKey="budget" defaultOpen>
+            <CollapsibleSection title="Limite de Uso" storageKey="budget" defaultOpen>
                 <UsageBudgetCard
                     budget={budget}
                     isClaudeTab={isClaudeTab}
+                    windowCapEstimate={windowCapEstimate}
+                    windowLedger={windowLedger}
+                    usageTurnLog={usageTurnLog}
                     weeklyEta={weeklyEta}
                     spendTrajectory={spendTrajectory}
                     topSpendConversations={topSpendConversations}
                 />
             </CollapsibleSection>
 
-            <CollapsibleSection title="Active Conversation" storageKey="active" defaultOpen>
+            <CollapsibleSection title="Conversa Ativa" storageKey="active" defaultOpen>
                 <ActiveConversation conv={activeConv} health={activeHealth} budget={budget} />
             </CollapsibleSection>
 
             {/* History: org-scoped, always visible regardless of active tab */}
-            <CollapsibleSection title="History" storageKey="history" defaultOpen>
-                <ConversationList conversations={conversations} />
+            <CollapsibleSection title="Histórico" storageKey="history" defaultOpen>
+                <ConversationList conversations={conversations} budget={budget} />
             </CollapsibleSection>
 
             <FeedbackWidget />

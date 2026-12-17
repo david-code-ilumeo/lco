@@ -64,7 +64,7 @@ function classifyConfidence(n: number, r2: number): 'low' | 'medium' | 'high' {
  * Exported so the card and the overlay can both format consistently.
  */
 export function formatEtaLabel(etaTimestamp: number): string {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat('pt-BR', {
         weekday: 'short',
         hour: 'numeric',
         minute: '2-digit',

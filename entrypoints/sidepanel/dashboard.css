@@ -1329,3 +1329,395 @@ body {
 :root[data-density='compact'] .lco-dash-budget-spender {
     padding: 4px 6px;
 }
+
+/* ── Token Cap Projection (5h & 7d) ─────────────────────────────────────────── */
+.lco-dash-budget-cap-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: -2px 0 8px;
+    font-size: 11px;
+    color: var(--lco-text-muted, #9a9aa6);
+    font-variant-numeric: tabular-nums;
+}
+
+.lco-dash-cap-badge {
+    font-size: 9.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.lco-dash-cap-badge--high {
+    color: #4ade80;
+}
+
+.lco-dash-cap-badge--medium {
+    color: #facc15;
+}
+
+.lco-dash-cap-details {
+    margin-top: 8px;
+}
+
+.lco-dash-cap-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.lco-dash-cap-block {
+    padding: 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.lco-dash-cap-block-head {
+    display: flex;
+    justify-content: space-between;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.lco-dash-cap-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.lco-dash-cap-sub {
+    font-size: 10.5px;
+    color: var(--lco-text-muted, #9a9aa6);
+}
+
+/* ── Custom Model Pricing Editor (Settings Drawer) ──────────────────────────── */
+.lco-pricing-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.lco-pricing-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+}
+
+.lco-pricing-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 5px 7px;
+    font-size: 11.5px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+}
+
+.lco-pricing-add {
+    align-self: flex-start;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08);
+    color: inherit;
+    cursor: pointer;
+}
+
+.lco-pricing-list {
+    list-style: none;
+    padding: 0;
+    margin: 8px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.lco-pricing-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.lco-pricing-remove {
+    background: transparent;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    opacity: 0.7;
+}
+
+/* ── Cycle History & Export Controls ────────────────────────────────────────── */
+.lco-dash-cycle-history {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.lco-dash-cycle-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.lco-dash-cycle-title {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--lco-text-muted, #9a9aa6);
+}
+
+.lco-dash-cycle-row {
+    padding: 5px 7px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.lco-dash-cycle-top {
+    display: flex;
+    justify-content: space-between;
+    font-weight: 500;
+}
+
+.lco-dash-cycle-sub {
+    margin-top: 2px;
+    font-size: 10px;
+    color: var(--lco-text-muted, #9a9aa6);
+}
+
+.lco-dash-export-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.lco-dash-export-btn {
+    flex: 1;
+    padding: 5px 8px;
+    font-size: 11px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    cursor: pointer;
+}
+
+.lco-dash-export-btn:hover {
+    background: rgba(255, 255, 255, 0.11);
+}
+
+/* ── ILUMEO Visual Refresh (Clean Cards, Brand Accent, Scannable KPIs) ─────── */
+.ilumeo-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, rgba(249, 115, 22, 0.08) 0%, rgba(0, 0, 0, 0) 100%);
+}
+
+.ilumeo-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ilumeo-logo-img {
+    height: 18px;
+    width: auto;
+    display: block;
+    object-fit: contain;
+}
+
+:root[data-theme='dawn'] .ilumeo-logo-img {
+    filter: invert(0.85) hue-rotate(180deg);
+}
+
+.ilumeo-brand-badge {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: #fb923c;
+    background: rgba(249, 115, 22, 0.14);
+    border: 1px solid rgba(249, 115, 22, 0.3);
+}
+
+/* Today Hero + 2x2 KPI Grid */
+.ilumeo-today {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.ilumeo-today-hero {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ilumeo-hero-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--lco-text-muted, #9a9aa6);
+    margin-bottom: 2px;
+}
+
+.ilumeo-hero-value {
+    font-size: 20px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.15;
+}
+
+.ilumeo-hero-value span {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--lco-text-muted, #9a9aa6);
+}
+
+.ilumeo-hero-right {
+    text-align: right;
+}
+
+.ilumeo-hero-cost {
+    font-size: 14px;
+    font-weight: 700;
+    color: #fb923c;
+    font-variant-numeric: tabular-nums;
+}
+
+.ilumeo-hero-meta {
+    font-size: 10.5px;
+    color: var(--lco-text-muted, #9a9aa6);
+    margin-top: 2px;
+}
+
+.ilumeo-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+}
+
+.ilumeo-kpi-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ilumeo-kpi-tile--accent {
+    border-color: rgba(249, 115, 22, 0.28);
+    background: rgba(249, 115, 22, 0.06);
+}
+
+.ilumeo-kpi-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--lco-text-muted, #9a9aa6);
+}
+
+.ilumeo-kpi-val {
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.ilumeo-kpi-sub {
+    font-size: 10px;
+    color: var(--lco-text-muted, #9a9aa6);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Active Conversation Model Pill, Unit Rates & Mini Grid */
+.ilumeo-active-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.ilumeo-model-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: #fdba74;
+    background: rgba(249, 115, 22, 0.14);
+    border: 1px solid rgba(249, 115, 22, 0.3);
+}
+
+.ilumeo-rate-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--lco-text-muted, #9a9aa6);
+    margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ilumeo-mini-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin: 10px 0;
+}
+
+.ilumeo-mini-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 7px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    font-variant-numeric: tabular-nums;
+}
+
+.ilumeo-mini-cell span {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--lco-text-muted, #9a9aa6);
+}
+
+.ilumeo-mini-cell strong {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.ilumeo-mini-cell small {
+    font-size: 9.5px;
+    color: #fb923c;
+}

@@ -18,6 +18,10 @@ export function isValidBridgeSchema(data: any): boolean {
         if (typeof data.organizationId !== 'string' || data.organizationId.length === 0) return false;
     } else if (data.type === 'MESSAGE_LIMIT_UPDATE') {
         if (typeof data.messageLimitUtilization !== 'number') return false;
+        if (data.fiveHourUtilization !== undefined && typeof data.fiveHourUtilization !== 'number') return false;
+        if (data.fiveHourResetsAt !== undefined && typeof data.fiveHourResetsAt !== 'string') return false;
+        if (data.sevenDayUtilization !== undefined && typeof data.sevenDayUtilization !== 'number') return false;
+        if (data.sevenDayResetsAt !== undefined && typeof data.sevenDayResetsAt !== 'string') return false;
     } else if (data.type === 'HEALTH_BROKEN') {
         if (typeof data.message !== 'string') return false;
     } else if (data.type === 'HEALTH_RECOVERED') {
@@ -28,8 +32,15 @@ export function isValidBridgeSchema(data: any): boolean {
         if (typeof data.outputTokens !== 'number') return false;
         if (typeof data.model !== 'string') return false;
         if (data.organizationId !== undefined && typeof data.organizationId !== 'string') return false;
+        if (data.conversationId !== undefined && typeof data.conversationId !== 'string') return false;
+        if (data.thinkingTokens !== undefined && (typeof data.thinkingTokens !== 'number' || !Number.isFinite(data.thinkingTokens) || data.thinkingTokens < 0)) return false;
+        if (data.toolTokens !== undefined && (typeof data.toolTokens !== 'number' || !Number.isFinite(data.toolTokens) || data.toolTokens < 0)) return false;
+        if (data.cacheCreationInputTokens !== undefined && (typeof data.cacheCreationInputTokens !== 'number' || !Number.isFinite(data.cacheCreationInputTokens) || data.cacheCreationInputTokens < 0)) return false;
+        if (data.cacheReadInputTokens !== undefined && (typeof data.cacheReadInputTokens !== 'number' || !Number.isFinite(data.cacheReadInputTokens) || data.cacheReadInputTokens < 0)) return false;
 
         if (data.type === 'STREAM_COMPLETE') {
+            if (data.hasExactInputTokens !== undefined && typeof data.hasExactInputTokens !== 'boolean') return false;
+            if (data.hasExactOutputTokens !== undefined && typeof data.hasExactOutputTokens !== 'boolean') return false;
             if (data.promptLength !== undefined && typeof data.promptLength !== 'number') return false;
             if (data.hasCodeBlock !== undefined && typeof data.hasCodeBlock !== 'boolean') return false;
             if (data.isShortFollowUp !== undefined && typeof data.isShortFollowUp !== 'boolean') return false;

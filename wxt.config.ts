@@ -8,9 +8,9 @@ export default defineConfig({
     // First run requires establishing Developer mode in chrome://extensions.
   },
   manifest: {
-    name: 'Saar',
+    name: 'ILUMEO · Monitor de Tokens Claude',
     // 132-char limit for CWS short description.
-    description: 'See token count, cost, and context usage live on claude.ai. All counting happens locally. No data ever leaves your browser.',
+    description: 'Veja tokens, custo e uso de contexto ao vivo no claude.ai. Tudo é calculado localmente. Nenhum dado sai do seu navegador.',
     homepage_url: 'https://getsaar.com',
     permissions: ['storage', 'tabs', 'alarms', 'unlimitedStorage', 'sidePanel'],
     content_security_policy: {

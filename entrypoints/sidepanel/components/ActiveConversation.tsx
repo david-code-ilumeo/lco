@@ -1,31 +1,38 @@
 // entrypoints/sidepanel/components/ActiveConversation.tsx
-// Shows the conversation happening in the current tab.
-// Fades gracefully on conversation switch.
+// Shows the active conversation with model badge, unit pricing ($/1M), context bar, and token breakdown.
 
 import React, { useState, useEffect, useRef } from 'react';
 import type { ConversationRecord } from '../../../lib/conversation-store';
 import type { HealthScore } from '../../../lib/health-score';
 import type { UsageBudgetResult } from '../../../lib/message-types';
 import { formatTokens, formatApiRateCost } from '../../../lib/format';
-import { getContextWindowSize } from '../../../lib/pricing';
+import { getContextWindowSize, lookupModel } from '../../../lib/pricing';
 import TurnTicker from './TurnTicker';
 
 interface Props {
     conv: ConversationRecord | null;
     health: HealthScore | null;
-    /** Active tier: drives tier-aware cost labeling (≈$X API rate vs $X). */
     budget: UsageBudgetResult | null;
+}
+
+function formatModelShort(model: string): string {
+    if (!model || model === 'unknown') return 'Modelo desconhecido';
+    return model
+        .replace(/^claude-/, '')
+        .replace(/-\d{8}$/, '')
+        .replace(/-/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatPerMillion(rate: number): string {
+    const perM = rate * 1_000_000;
+    return perM < 1 ? `$${perM.toFixed(2)}` : `$${Number(perM.toFixed(2))}`;
 }
 
 export default function ActiveConversation({ conv, health, budget }: Props) {
     const [visible, setVisible] = useState(false);
     const prevConvId = useRef<string | null>(null);
 
-    // Graceful swap: fade + scale out the old card, then pop in the new one.
-    // The 250ms delay matches the CSS opacity exit duration so the new content
-    // only appears after the old card has fully disappeared. transform + opacity
-    // are GPU-composited; no layout or paint for silky 60/120fps.
-    // When reduced motion is preferred, skip the delay entirely.
     useEffect(() => {
         if (conv?.id !== prevConvId.current) {
             const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -47,44 +54,62 @@ export default function ActiveConversation({ conv, health, budget }: Props) {
     if (!conv) {
         return (
             <div className="lco-dash-active lco-dash-active--empty">
-                <p className="lco-dash-placeholder">No active conversation</p>
+                <p className="lco-dash-placeholder">Nenhuma conversa ativa</p>
             </div>
         );
     }
 
-    const subject = conv.dna?.subject || 'New conversation';
-
-    // Compute context % from cumulative tokens, not the stored
-    // record.lastContextPct field. The overlay does the same thing for the
-    // same reason (see lib/overlay-state.ts:applyRestoredConversation): some
-    // older records were written with lastContextPct in fractional units
-    // (0.026 instead of 2.6), which renders as a flat zero bar. Tokens are
-    // always correct, so we recompute against the model's window each time.
-    //
-    // getContextWindowSize already falls back to a 200K default for unknown
-    // models (see DEFAULT_CONTEXT_WINDOW in lib/pricing.ts), so we trust
-    // its return value directly instead of restating the magic number here.
-    // Number.isFinite catches the divide-by-zero / NaN cases the helper
-    // can theoretically still produce if pricing data is corrupted.
+    const subject = conv.dna?.subject || 'Nova conversa';
     const ctxWindow = getContextWindowSize(conv.model);
-    const usedTokens = conv.totalInputTokens + conv.totalOutputTokens;
-    const computedPct = (usedTokens / ctxWindow) * 100;
+    const pricing = lookupModel(conv.model);
+    const totalThinking = conv.turns.reduce((sum, t) => sum + (t.thinkingTokens ?? 0), 0);
+    const totalCacheRead = conv.turns.reduce((sum, t) => sum + (t.cacheReadInputTokens ?? 0), 0);
+    const totalCacheWrite = conv.turns.reduce((sum, t) => sum + (t.cacheCreationInputTokens ?? 0), 0);
+    const totalCache = totalCacheRead + totalCacheWrite;
+    const totalProcessedTokens = conv.totalInputTokens + conv.totalOutputTokens + totalCache;
+
+    // Context window occupancy is the size of the latest turn (not cumulative sum across all turns).
+    const lastTurn = conv.turns.length > 0 ? conv.turns[conv.turns.length - 1] : null;
+    const lastTurnTokens = lastTurn
+        ? lastTurn.inputTokens +
+          (lastTurn.cacheCreationInputTokens ?? 0) +
+          (lastTurn.cacheReadInputTokens ?? 0) +
+          lastTurn.outputTokens
+        : conv.totalInputTokens + conv.totalOutputTokens;
+    const computedPct = conv.lastContextPct > 0
+        ? conv.lastContextPct
+        : (lastTurnTokens / ctxWindow) * 100;
     const safePct = Number.isFinite(computedPct) ? Math.min(Math.max(computedPct, 0), 100) : 0;
 
     const healthLevel = health?.level ?? 'healthy';
-    const healthLabel = health?.label ?? 'Healthy';
+    const healthLabel = health?.label ?? 'Saudável';
 
-    // Total exact session % consumed by all turns in this conversation.
-    // Only turns with a valid delta contribute; pre-LCO-34 turns contribute 0.
     const totalDelta = conv.turns.reduce((sum, t) => sum + (t.deltaUtilization ?? 0), 0);
     const showDelta = totalDelta > 0.01;
 
     return (
-        <div className={`lco-dash-active ${visible ? 'lco-dash-active--visible' : 'lco-dash-active--hidden'}`}>
-            <div className="lco-dash-active-header">
-                <span className={`lco-dash-health-dot lco-dash-health-dot--${healthLevel}`} />
-                <span className="lco-dash-health-label">{healthLabel}</span>
+        <div className={`lco-dash-active ilumeo-active ${visible ? 'lco-dash-active--visible' : 'lco-dash-active--hidden'}`}>
+            <div className="ilumeo-active-top">
+                <div className="lco-dash-active-header">
+                    <span className={`lco-dash-health-dot lco-dash-health-dot--${healthLevel}`} />
+                    <span className="lco-dash-health-label">{healthLabel}</span>
+                </div>
+                <span className="ilumeo-model-pill">{formatModelShort(conv.model)}</span>
             </div>
+
+            {pricing && (
+                <div className="ilumeo-rate-strip">
+                    <span>Ent {formatPerMillion(pricing.inputCostPerToken)}/M</span>
+                    <span>·</span>
+                    <span>Saí {formatPerMillion(pricing.outputCostPerToken)}/M</span>
+                    {pricing.cacheReadCostPerToken !== undefined && (
+                        <>
+                            <span>·</span>
+                            <span>Cache {formatPerMillion(pricing.cacheReadCostPerToken)}/M</span>
+                        </>
+                    )}
+                </div>
+            )}
 
             <p className="lco-dash-active-subject">{subject}</p>
 
@@ -95,19 +120,36 @@ export default function ActiveConversation({ conv, health, budget }: Props) {
                         style={{ transform: `scaleX(${safePct / 100})` }}
                     />
                 </div>
-                <span className="lco-dash-context-label">{Math.round(safePct)}% context</span>
+                <span className="lco-dash-context-label">{Math.round(safePct)}% contexto</span>
             </div>
 
-            {/* Per-turn ticker. Renders only when at least one tracked turn
-                exists in the conversation; otherwise it silently returns
-                null and the context bar above carries the full visual. */}
+            <div className="ilumeo-mini-grid">
+                <div className="ilumeo-mini-cell">
+                    <span>Entrada</span>
+                    <strong>{formatTokens(conv.totalInputTokens)}</strong>
+                </div>
+                <div className="ilumeo-mini-cell">
+                    <span>Saída</span>
+                    <strong>{formatTokens(conv.totalOutputTokens)}</strong>
+                    {totalThinking > 0 && <small>{formatTokens(totalThinking)} rac.</small>}
+                </div>
+                <div className="ilumeo-mini-cell">
+                    <span>Cache</span>
+                    <strong>{formatTokens(totalCache)}</strong>
+                </div>
+                <div className="ilumeo-mini-cell">
+                    <span>Custo</span>
+                    <strong>{formatApiRateCost(conv.estimatedCost, budget)}</strong>
+                </div>
+            </div>
+
             <TurnTicker turns={conv.turns} />
 
             <div className="lco-dash-active-stats">
-                <span>{conv.turnCount} turn{conv.turnCount === 1 ? '' : 's'}</span>
-                <span>{formatTokens(conv.totalInputTokens + conv.totalOutputTokens)} tok</span>
+                <span>{conv.turnCount} turno{conv.turnCount === 1 ? '' : 's'}</span>
+                <span>{formatTokens(totalProcessedTokens)} tok</span>
                 {showDelta
-                    ? <span>{totalDelta.toFixed(1)}% of session</span>
+                    ? <span>{totalDelta.toFixed(1)}% da sessão</span>
                     : <span>{formatApiRateCost(conv.estimatedCost, budget)}</span>
                 }
             </div>

@@ -27,19 +27,19 @@ export function buildHandoffSummary(ctx: HandoffContext): string {
 
     const lines: string[] = [];
 
-    lines.push('[Continuing from a previous conversation]');
+    lines.push('[Continuando de uma conversa anterior]');
     lines.push('');
 
     // Session metadata line.
-    lines.push(`Previous session: ${turnCount} turn${turnCount === 1 ? '' : 's'}, ~${formatTokens(totalTokens)} tokens on ${formatModel(model)}.`);
+    lines.push(`Sessão anterior: ${turnCount} turno${turnCount === 1 ? '' : 's'}, ~${formatTokens(totalTokens)} tokens no ${formatModel(model)}.`);
 
     // Why the user started fresh.
     if (health.level === 'critical') {
-        lines.push('I started a new chat because the context window was nearly full and responses were degrading.');
+        lines.push('Iniciei um novo chat porque a janela de contexto estava quase cheia e as respostas estavam degradando.');
     } else if (health.level === 'degrading') {
-        lines.push('I started a new chat because the conversation was getting long and earlier details were fading.');
+        lines.push('Iniciei um novo chat porque a conversa estava ficando longa e os detalhes anteriores estavam se perdendo.');
     } else {
-        lines.push('I started a new chat to keep things focused.');
+        lines.push('Iniciei um novo chat para manter o foco.');
     }
 
     // DNA-powered content: what was actually discussed.
@@ -48,19 +48,19 @@ export function buildHandoffSummary(ctx: HandoffContext): string {
 
         // Subject: what started the conversation.
         if (dna.subject) {
-            lines.push(`Started with: ${dna.subject}`);
+            lines.push(`Começamos com: ${dna.subject}`);
         }
 
         // Last context: where we left off.
         if (dna.lastContext && dna.lastContext !== dna.subject) {
-            lines.push(`Last working on: ${dna.lastContext}`);
+            lines.push(`Último assunto trabalhado: ${dna.lastContext}`);
         }
 
         // Topic progression: deduplicated, chronological (oldest first for readability).
         const uniqueHints = deduplicateHints(dna.hints);
         if (uniqueHints.length > 0) {
             lines.push('');
-            lines.push('What we covered:');
+            lines.push('O que abordamos:');
             // hints are stored newest-first; reverse for chronological order.
             const chronological = [...uniqueHints].reverse();
             for (const hint of chronological) {
@@ -70,7 +70,7 @@ export function buildHandoffSummary(ctx: HandoffContext): string {
     }
 
     lines.push('');
-    lines.push('Please continue from where we left off. Here is what I need to work on next:');
+    lines.push('Por favor, continue de onde paramos. Aqui está o que preciso fazer a seguir:');
     lines.push('');
 
     return lines.join('\n');

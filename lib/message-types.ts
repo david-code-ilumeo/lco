@@ -17,9 +17,15 @@ export interface TokenBatchPayload {
     platform: string;          // 'claude' | 'chatgpt', set via document.currentScript.dataset
     inputTokens: number;
     outputTokens: number;
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
     model: string;
     /** Organization UUID extracted from the API URL. Used for account isolation. */
     organizationId?: string;
+    /** Conversation UUID when not present in the page URL (e.g. incognito mode). */
+    conversationId?: string;
 }
 
 /** Fired once after the SSE stream fully terminates */
@@ -30,6 +36,12 @@ export interface StreamCompletePayload {
     platform: string;
     inputTokens: number;
     outputTokens: number;
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
+    hasExactInputTokens?: boolean;
+    hasExactOutputTokens?: boolean;
     model: string;
     stopReason: string | null;
     /** First meaningful line of the user's prompt, for Conversation DNA. */
@@ -49,6 +61,8 @@ export interface StreamCompletePayload {
     isDetailHeavy?: boolean;
     /** Organization UUID extracted from the API URL. Used for account isolation. */
     organizationId?: string;
+    /** Conversation UUID when not present in the page URL (e.g. incognito mode). */
+    conversationId?: string;
 }
 
 /** Standardized reasons for a health check failure. */
@@ -83,6 +97,14 @@ export interface MessageLimitPayload {
     token: string;
     platform: string;
     messageLimitUtilization: number;
+    /** 5-hour window utilization (0-100) from message_limit SSE, when present. */
+    fiveHourUtilization?: number;
+    /** ISO 8601 reset timestamp for 5-hour window. */
+    fiveHourResetsAt?: string;
+    /** 7-day window utilization (0-100) from message_limit SSE, when present. */
+    sevenDayUtilization?: number;
+    /** ISO 8601 reset timestamp for 7-day window. */
+    sevenDayResetsAt?: string;
 }
 
 /** Fired once per page load when the org ID is first detected from any API call. */
@@ -117,6 +139,8 @@ export interface TabState {
     model: string;
     inputTokens: number;
     outputTokens: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
     stopReason: string | null;
     messageLimitUtilization?: number;
     updatedAt: number;   // Unix timestamp (ms) of last write
@@ -147,6 +171,10 @@ export interface StoreTokenBatchMessage {
     model: string;
     inputTokens: number;
     outputTokens: number;
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
     stopReason: string | null;
 }
 
@@ -164,6 +192,12 @@ export interface RecordTurnMessage {
     conversationId: string;
     inputTokens: number;
     outputTokens: number;
+    thinkingTokens?: number;
+    toolTokens?: number;
+    cacheCreationInputTokens?: number;
+    cacheReadInputTokens?: number;
+    hasExactInputTokens?: boolean;
+    hasExactOutputTokens?: boolean;
     model: string;
     contextPct: number;
     cost: number | null;
@@ -175,6 +209,19 @@ export interface RecordTurnMessage {
      * reset mid-turn, or fetch failure). Non-optional so omission is a compile error.
      */
     deltaUtilization: number | null;
+    /**
+     * 7-day weekly utilization consumed by this turn, in percentage points.
+     * null when unavailable or unchanged.
+     */
+    deltaWeeklyUtilization?: number | null;
+    /** Current 5-hour window snapshot for ledger calibration. */
+    fiveHourUtilizationBefore?: number | null;
+    fiveHourUtilization?: number | null;
+    fiveHourResetsAt?: string | null;
+    /** Current 7-day window snapshot for ledger calibration. */
+    sevenDayUtilizationBefore?: number | null;
+    sevenDayUtilization?: number | null;
+    sevenDayResetsAt?: string | null;
 }
 
 /** Mark a conversation as finalized (user navigated away or tab closed) */

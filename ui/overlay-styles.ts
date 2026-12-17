@@ -11,10 +11,10 @@ export const OVERLAY_CSS = `
   /* Workshop palette (mirrors dashboard.css). Terra cotta is the only
      accent; brass replaces Material amber for warn surfaces so the overlay
      reads as one product with the side panel. */
-  --lco-accent:       #c15f3c;             /* terracotta */
-  --lco-bar-fill:     #c15f3c;
-  --lco-bar-glow:     rgba(193, 95, 60, 0.28);
-  --lco-bar-bg:       rgba(193, 95, 60, 0.10);
+  --lco-accent:       #f97316;             /* ILUMEO orange */
+  --lco-bar-fill:     #f97316;
+  --lco-bar-glow:     rgba(249, 115, 22, 0.28);
+  --lco-bar-bg:       rgba(249, 115, 22, 0.12);
   --lco-warn-fill:    #b08858;             /* brass */
   --lco-warn-glow:    rgba(176, 136, 88, 0.22);
   --lco-warn-bg:      rgba(176, 136, 88, 0.10);

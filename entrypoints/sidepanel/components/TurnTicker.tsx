@@ -61,7 +61,7 @@ export default function TurnTicker({ turns, maxBars = 12 }: Props): React.ReactE
                             className="lco-ticker-bar"
                             style={{ height: `${heightPct}%` }}
                             tabIndex={0}
-                            aria-label={`Turn ${turn.turnNumber}: ${value.toFixed(2)}% of session`}
+                            aria-label={`Turno ${turn.turnNumber}: ${value.toFixed(2)}% da sessão`}
                         />
                     );
                 })}
@@ -112,5 +112,5 @@ export function computeTrend(previous: number | null, current: number | null): {
  *  labeled and tabbable, but the container needs a one-shot summary too. */
 function describeTicker(turns: TurnRecord[]): string {
     const last = turns[turns.length - 1].deltaUtilization ?? 0;
-    return `${turns.length} recent turns, last turn ${last.toFixed(2)} percent of session`;
+    return `${turns.length} turnos recentes, último turno ${last.toFixed(2)} por cento da sessão`;
 }

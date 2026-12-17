@@ -258,7 +258,7 @@ export function computePreSubmitEstimate(input: PreSubmitInput): PreSubmitEstima
     // alarm whenever the high end of a PDF range happens to spike.
     let warning: string | null = null;
     if (projectedTotalPct !== null && projectedTotalPct >= WARNING_ZONE_PCT) {
-        warning = `Sending this will push your session to ~${Math.round(projectedTotalPct)}%. Consider starting fresh or switching models.`;
+        warning = `Enviar isso levará sua sessão a ~${Math.round(projectedTotalPct)}%. Considere iniciar um novo chat ou trocar de modelo.`;
     }
 
     // Context-window projection. The conversation history already consumes
@@ -281,8 +281,8 @@ export function computePreSubmitEstimate(input: PreSubmitInput): PreSubmitEstima
             const ctxK = Math.round(contextWindowSize / 1000);
             const pctRounded = Math.round(projectedContextPctHigh);
             contextOverrunWarning = projectedContextPctHigh >= 100
-                ? `This turn likely exceeds the ${ctxK}k context window (~${pctRounded}%). Split the document or use a larger-context model.`
-                : `This turn would fill ~${pctRounded}% of the ${ctxK}k context window. Consider splitting the document.`;
+                ? `Este turno provavelmente excede a janela de contexto de ${ctxK}k (~${pctRounded}%). Divida o documento ou use um modelo com contexto maior.`
+                : `Este turno preencheria ~${pctRounded}% da janela de contexto de ${ctxK}k. Considere dividir o documento.`;
         }
     }
 

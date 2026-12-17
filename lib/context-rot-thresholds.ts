@@ -159,6 +159,47 @@ const QUOTE_MRCR_OPUS_4_6_AND_SONNET_4_5 =
 // spec doc says so explicitly. Only the mrcrAt1MPct field is sourced.
 
 export const ROT_PROFILES: ContextRotProfile[] = [
+    // Claude 5 / Fable 1M-window models, compaction-aware.
+    {
+        modelPrefix: 'claude-fable-5-2',
+        label: 'Fable 5.2',
+        contextWindow: 1_000_000,
+        warnAtPct: 65,
+        criticalAtPct: 85,
+        hasServerSideCompaction: true,
+    },
+    {
+        modelPrefix: 'claude-fable-5-1',
+        label: 'Fable 5.1',
+        contextWindow: 1_000_000,
+        warnAtPct: 65,
+        criticalAtPct: 85,
+        hasServerSideCompaction: true,
+    },
+    {
+        modelPrefix: 'claude-opus-5-5',
+        label: 'Opus 5.5',
+        contextWindow: 1_000_000,
+        warnAtPct: 65,
+        criticalAtPct: 85,
+        hasServerSideCompaction: true,
+    },
+    {
+        modelPrefix: 'claude-sonnet-5-5',
+        label: 'Sonnet 5.5',
+        contextWindow: 1_000_000,
+        warnAtPct: 60,
+        criticalAtPct: 80,
+        hasServerSideCompaction: true,
+    },
+    {
+        modelPrefix: 'claude-haiku-5-5',
+        label: 'Haiku 5.5',
+        contextWindow: 1_000_000,
+        warnAtPct: 60,
+        criticalAtPct: 80,
+        hasServerSideCompaction: true,
+    },
     // 1M-window flagships, compaction-aware. Opus 4.6 has a verified MRCR.
     {
         modelPrefix: 'claude-opus-4-7',
@@ -241,7 +282,7 @@ export const ROT_PROFILES: ContextRotProfile[] = [
  */
 export const FALLBACK_PROFILE: ContextRotProfile = {
     modelPrefix: '',
-    label: 'this model',
+    label: 'este modelo',
     contextWindow: 200_000,
     warnAtPct: 50,
     criticalAtPct: 75,
@@ -375,28 +416,28 @@ export function getRotCoaching(
         // Low context: low friction. Mention the model only when there is
         // anything to say beyond "fresh".
         if (contextPct < LOW_CONTEXT_REASSURANCE_CEIL) {
-            return 'Conversation is fresh and responsive.';
+            return 'Conversa recente e responsiva.';
         }
-        return `${pctRounded}% of ${profile.label}'s ${windowLabel} window used. Plenty of room.`;
+        return `${pctRounded}% da janela de ${windowLabel} do ${profile.label} usada. Bastante espaço disponível.`;
     }
 
     if (zone === 'approaching') {
         // Educational moment. Cite MRCR when available, soften when
         // compaction is present, harden when it is not.
         const mrcrClause = profile.mrcrAt1MPct !== undefined
-            ? ` On Anthropic's 8-needle 1M MRCR benchmark, ${profile.label} retrieves ${profile.mrcrAt1MPct}% at full window.`
+            ? ` No benchmark MRCR 1M (8 agulhas) da Anthropic, o ${profile.label} recupera ${profile.mrcrAt1MPct}% na janela cheia.`
             : '';
         const action = profile.hasServerSideCompaction
-            ? "Anthropic's server-side compaction handles long sessions, but for accuracy-critical work consider starting a new chat."
-            : 'For accuracy-critical work, start a new chat now.';
-        return `Approaching the zone where retrieval declines.${mrcrClause} ${action}`;
+            ? 'A compactação no servidor da Anthropic ajuda em sessões longas, mas para tarefas que exigem precisão considere iniciar um novo chat.'
+            : 'Para tarefas que exigem precisão, inicie um novo chat agora.';
+        return `Aproximando-se da zona em que a recuperação de contexto cai.${mrcrClause} ${action}`;
     }
 
     // in-rot zone
     if (profile.hasServerSideCompaction) {
-        return `${pctRounded}% used. Even with compaction, fine details from earlier may be missed. Start a new chat for new threads of work.`;
+        return `${pctRounded}% usado. Mesmo com compactação, detalhes anteriores podem se perder. Inicie um novo chat para novas frentes de trabalho.`;
     }
-    return `${pctRounded}% used. Retrieval is unreliable here. Start a new chat. Use Projects to keep ongoing work organized.`;
+    return `${pctRounded}% usado. A recuperação de contexto fica instável aqui. Inicie um novo chat e use Projetos para organizar trabalhos contínuos.`;
 }
 
 /**

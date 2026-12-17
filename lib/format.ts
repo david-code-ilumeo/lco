@@ -132,21 +132,21 @@ export function formatModel(model: string): string {
  */
 export function formatRelativeTime(timestamp: number, now: number = Date.now()): string {
     const diffMs = now - timestamp;
-    if (diffMs < 0) return 'just now';
+    if (diffMs < 0) return 'agora';
 
     const seconds = Math.floor(diffMs / 1000);
-    if (seconds < 60) return 'just now';
+    if (seconds < 60) return 'agora';
 
     const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}m ago`;
+    if (minutes < 60) return `há ${minutes}m`;
 
     const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
+    if (hours < 24) return `há ${hours}h`;
 
-    if (hours < 48) return 'yesterday';
+    if (hours < 48) return 'ontem';
 
     const date = new Date(timestamp);
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return `${months[date.getMonth()]} ${date.getDate()}`;
+    const months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
+        'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    return `${date.getDate()} de ${months[date.getMonth()]}`;
 }

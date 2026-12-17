@@ -227,7 +227,7 @@ export function analyzePrompt(
             signals.push({
                 type: 'model_suggestion',
                 severity: 'info',
-                message: `That follow-up cost ${delta!.currentDelta!.toFixed(1)}% on ${tier.label}. On Haiku: ~${delta!.haikuMedianDelta!.toFixed(1)}%.`,
+                message: `Essa resposta custou ${delta!.currentDelta!.toFixed(1)}% no ${tier.label}. No Haiku: ~${delta!.haikuMedianDelta!.toFixed(1)}%.`,
                 dismissible: true,
             });
         } else if (tier.tier === 'opus') {
@@ -235,7 +235,7 @@ export function analyzePrompt(
             signals.push({
                 type: 'model_suggestion',
                 severity: 'info',
-                message: `Simple question detected on ${tier.label}. Haiku could handle this at ~5x lower cost.`,
+                message: `Pergunta simples detectada no ${tier.label}. O Haiku resolveria isso por um custo ~5x menor.`,
                 dismissible: true,
             });
         }
@@ -247,7 +247,7 @@ export function analyzePrompt(
         signals.push({
             type: 'large_paste',
             severity: 'info',
-            message: `Large code block detected (~${approxTokens} tokens). Share only the relevant section to save context.`,
+            message: `Bloco de código grande detectado (~${approxTokens} tokens). Compartilhe apenas o trecho relevante para economizar contexto.`,
             dismissible: true,
         });
     }
@@ -257,7 +257,7 @@ export function analyzePrompt(
         signals.push({
             type: 'follow_up_chain',
             severity: 'info',
-            message: `${recentShortFollowUps} short follow-ups in a row. Combining them into one message reduces context overhead.`,
+            message: `${recentShortFollowUps} mensagens curtas seguidas. Combiná-las em uma só reduz o consumo de contexto.`,
             dismissible: true,
         });
     }
