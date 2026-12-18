@@ -160,13 +160,13 @@ describe('computeAttachmentCost', () => {
         expect(r.breakdown[0].kind).toBe('pdf');
         expect(r.breakdown[0].tokens).toBe(8 * 1500);
         expect(r.breakdown[0].tokensHigh).toBe(8 * 3000);
-        expect(r.breakdown[0].label).toContain('8 pages');
+        expect(r.breakdown[0].label).toContain('8 páginas');
     });
 
     it('singular page label for 1-page PDF', () => {
         const r = computeAttachmentCost([pdf(1)], 'claude-sonnet-4-6');
-        expect(r.breakdown[0].label).toContain('1 page');
-        expect(r.breakdown[0].label).not.toContain('pages');
+        expect(r.breakdown[0].label).toContain('1 página');
+        expect(r.breakdown[0].label).not.toContain('páginas');
     });
 
     it('mixed image and PDF sum each component independently', () => {
@@ -198,7 +198,7 @@ describe('computeAttachmentCost', () => {
         expect(r.totalTokensHigh).toBe(0);
         expect(r.breakdown).toHaveLength(1);
         expect(r.breakdown[0].unknown).toBe(true);
-        expect(r.breakdown[0].label).toContain('unavailable');
+        expect(r.breakdown[0].label).toContain('indisponível');
     });
 
     it('null-page PDF mixed with parseable PDF only counts the parseable one', () => {
@@ -251,7 +251,7 @@ describe('computeAttachmentCost', () => {
         expect(r.warnings.length).toBeGreaterThan(0);
         const w = r.warnings.find(s => s.includes('32 MB'));
         expect(w).toBeDefined();
-        expect(w).toContain('approaching');
+        expect(w).toContain('próximo');
     });
 
     it('warns more strongly when aggregate file size exceeds the 32 MB hard cap', () => {
@@ -260,7 +260,7 @@ describe('computeAttachmentCost', () => {
         ], 'claude-sonnet-4-6');
         const w = r.warnings.find(s => s.includes('32 MB'));
         expect(w).toBeDefined();
-        expect(w).toContain('exceeds');
+        expect(w).toContain('excede');
     });
 
     it('aggregates file size across multiple attachments', () => {

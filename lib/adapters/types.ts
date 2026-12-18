@@ -73,6 +73,10 @@ export interface InjectConfig {
     body: {
         model: string;
         prompt: string;
+        /** Optional array field carrying pasted/attached text documents (e.g. 'attachments'). */
+        attachments?: string;
+        /** Field name inside each attachment item holding extracted text (e.g. 'extracted_content'). */
+        attachmentContent?: string;
     };
 }
 

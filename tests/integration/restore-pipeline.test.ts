@@ -117,7 +117,7 @@ function makeRecord(overrides: Partial<ConversationRecord> = {}): ConversationRe
         totalInputTokens: 3000,
         totalOutputTokens: 1100,
         peakContextPct: 2.05,
-        lastContextPct: 0.01,
+        lastContextPct: 2.05,
         model: 'claude-haiku-4-5',
         estimatedCost: 0.025,
         turns: Array.from({ length: 15 }, (_, i) => ({
@@ -181,7 +181,7 @@ describe('restore pipeline: edge cases', () => {
     });
 
     it('handles record with zero tokens', () => {
-        const record = makeRecord({ totalInputTokens: 0, totalOutputTokens: 0, turnCount: 1 });
+        const record = makeRecord({ totalInputTokens: 0, totalOutputTokens: 0, lastContextPct: 0, turns: [], turnCount: 1 });
         const { state } = restoreConversation(record);
 
         expect(state.contextPct).toBe(0);
@@ -192,6 +192,7 @@ describe('restore pipeline: edge cases', () => {
         const record = makeRecord({
             totalInputTokens: 150000,
             totalOutputTokens: 45000,
+            lastContextPct: 97.5,
         });
         const { state } = restoreConversation(record);
 

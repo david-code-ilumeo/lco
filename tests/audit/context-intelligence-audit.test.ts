@@ -100,7 +100,7 @@ describe('growth warning', () => {
         // Context at 40%, growth 15/turn -> remaining = (100-40)/15 = 4
         const signals = analyzeContext(makeState({ contextPct: 40, contextHistory: [25, 40] }));
         const gw = signals.find(s => s.type === 'growth_warning');
-        expect(gw!.message).toMatch(/~4 more message/);
+        expect(gw!.message).toMatch(/~4 mensage/);
     });
 });
 

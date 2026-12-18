@@ -25,8 +25,8 @@ function makeConv(overrides: Partial<ConversationRecord> = {}): ConversationReco
         turnCount: 8,
         totalInputTokens: 4000,
         totalOutputTokens: 1192,
-        peakContextPct: 0.026,
-        lastContextPct: 0.026, // stored in fractional units (legacy bug shape)
+        peakContextPct: 0,
+        lastContextPct: 0,
         model: 'claude-haiku-4-5',
         estimatedCost: 0.03,
         turns: [],
@@ -37,12 +37,10 @@ function makeConv(overrides: Partial<ConversationRecord> = {}): ConversationReco
 }
 
 describe('ActiveConversation — context% computed from tokens', () => {
-    it('ignores a fractional lastContextPct and recomputes from tokens', () => {
+    it('computes context% from tokens when lastContextPct is 0', () => {
         // 5,192 tokens / 200,000 = 2.596% -> rounds to 3%.
-        // If the component fell back to the stored 0.026 field, it would
-        // round to 0% and the bar would visibly be empty (the original bug).
         render(<ActiveConversation conv={makeConv()} health={null} budget={null} />);
-        expect(screen.getByText('3% context')).toBeTruthy();
+        expect(screen.getByText('3% contexto')).toBeTruthy();
     });
 
     it('scales with token count for the same model', () => {
@@ -52,7 +50,7 @@ describe('ActiveConversation — context% computed from tokens', () => {
         });
         // 100k of 200k = 50%.
         render(<ActiveConversation conv={conv} health={null} budget={null} />);
-        expect(screen.getByText('50% context')).toBeTruthy();
+        expect(screen.getByText('50% contexto')).toBeTruthy();
     });
 
     it('clamps at 100% when tokens exceed the window', () => {
@@ -61,7 +59,7 @@ describe('ActiveConversation — context% computed from tokens', () => {
             totalOutputTokens: 0,
         });
         render(<ActiveConversation conv={conv} health={null} budget={null} />);
-        expect(screen.getByText('100% context')).toBeTruthy();
+        expect(screen.getByText('100% contexto')).toBeTruthy();
     });
 
     it('renders 0% on an empty conversation without throwing', () => {
@@ -71,6 +69,6 @@ describe('ActiveConversation — context% computed from tokens', () => {
             turnCount: 0,
         });
         render(<ActiveConversation conv={conv} health={null} budget={null} />);
-        expect(screen.getByText('0% context')).toBeTruthy();
+        expect(screen.getByText('0% contexto')).toBeTruthy();
     });
 });

@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { applyRestoredConversation, applyTokenBatch, INITIAL_STATE } from '../../lib/overlay-state';
 import { getRotProfile } from '../../lib/context-rot-thresholds';
-import { estimateWindowTokenCapacity } from '../../lib/token-economics';
-import { recordWindowLedgerTurn, setStorage, type ConversationRecord } from '../../lib/conversation-store';
+import { estimateWindowTokenCapacity, computeTokenEconomics } from '../../lib/token-economics';
+import { recordWindowLedgerTurn, recordTurn, getConversation, setStorage, type ConversationRecord } from '../../lib/conversation-store';
+import { computePreSubmitEstimate } from '../../lib/pre-submit';
 import { calculateCost } from '../../lib/pricing';
 
 function createMemoryStorage(): Parameters<typeof setStorage>[0] {
@@ -153,5 +154,59 @@ describe('Calculation & Calibration Fixes', () => {
             10,
         );
         expect(cap.fiveHour.estimatedUsedTokens).toBeGreaterThanOrEqual(100_000);
+    });
+
+    it('computeTokenEconomics weights cacheRead into pctPerInputToken so short cached follow-ups do not explode', () => {
+        // 5 turns with tiny new prompt (10 tokens) + 80k cacheRead (weight 0.1x = 8000 eq) consuming 1% each.
+        const deltas = Array.from({ length: 5 }, (_, i) => ({
+            conversationId: 'c1',
+            model: 'claude-sonnet-4-6',
+            inputTokens: 10,
+            outputTokens: 500,
+            cacheReadInputTokens: 80_000,
+            deltaUtilization: 1,
+            cost: 0.03,
+            timestamp: 1000 + i * 1000,
+        }));
+        const econ = computeTokenEconomics(deltas);
+        const rate = econ.medianPctPerInputToken.get('claude-sonnet-4-6')!;
+        // Without cache weighting, rate would be 1 / 10 = 0.1% per token (400 tokens -> 40%!).
+        // With 0.1x cacheRead weighting, effectiveInput = 10 + 8000 = 8010 -> rate ~ 0.0001248% per token.
+        expect(rate).toBeLessThan(0.001);
+        expect(rate).toBeCloseTo(1 / 8010, 6);
+    });
+
+    it('computePreSubmitEstimate matches dated model snapshots via prefix fallback', () => {
+        const est = computePreSubmitEstimate({
+            draftCharCount: 400,
+            model: 'claude-sonnet-4-6-20250514',
+            pctPerInputToken: { 'claude-sonnet-4-6': 0.005 },
+            currentSessionPct: 10,
+        });
+        expect(est).not.toBeNull();
+        expect(est!.estimatedSessionPct).toBeCloseTo(0.5, 4);
+    });
+
+    it('recordTurn preserves cumulative cache and thinking totals even after MAX_TURNS_PER_RECORD truncation', async () => {
+        for (let i = 0; i < 55; i++) {
+            await recordTurn('org-1', 'conv-long', {
+                inputTokens: 100,
+                outputTokens: 50,
+                thinkingTokens: 20,
+                cacheReadInputTokens: 1000,
+                cacheCreationInputTokens: 100,
+                model: 'claude-sonnet-4-6',
+                contextPct: 1,
+                cost: 0.01,
+                completedAt: 1000 + i * 1000,
+                deltaUtilization: null,
+            });
+        }
+        const rec = await getConversation('org-1', 'conv-long');
+        expect(rec).not.toBeNull();
+        expect(rec!.turns.length).toBe(50);
+        expect(rec!.totalCacheReadTokens).toBe(55_000);
+        expect(rec!.totalCacheCreationTokens).toBe(5_500);
+        expect(rec!.totalThinkingTokens).toBe(1_100);
     });
 });

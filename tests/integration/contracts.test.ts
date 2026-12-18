@@ -287,7 +287,7 @@ describe('background message contracts: STORE_MESSAGE_LIMIT', () => {
         const bg: StoreMessageLimitMessage = {
             type: 'STORE_MESSAGE_LIMIT',
             platform: bridge.platform,
-            messageLimitUtilization: bridge.messageLimitUtilization,
+            messageLimitUtilization: bridge.messageLimitUtilization ?? 0,
         };
         expect(bg.type).toBe('STORE_MESSAGE_LIMIT');
         expect(bg.messageLimitUtilization).toBe(0.72);

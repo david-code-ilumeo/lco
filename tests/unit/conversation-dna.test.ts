@@ -230,9 +230,9 @@ describe('DNA-powered buildHandoffSummary', () => {
             health: makeHealth('degrading'),
         });
 
-        expect(summary).toContain('Started with: Set up OAuth2 for Express');
-        expect(summary).toContain('Last working on: Debug token refresh returning 401');
-        expect(summary).toContain('What we covered:');
+        expect(summary).toContain('Começamos com: Set up OAuth2 for Express');
+        expect(summary).toContain('Último assunto trabalhado: Debug token refresh returning 401');
+        expect(summary).toContain('O que abordamos:');
         expect(summary).toContain('- Set up OAuth2 for Express');
         expect(summary).toContain('- Design the database schema for sessions');
         expect(summary).toContain('- Debug token refresh returning 401');
@@ -282,6 +282,6 @@ describe('DNA-powered buildHandoffSummary', () => {
         expect(summary).toContain('reducing customer churn');
         expect(summary).toContain('net revenue retention');
         expect(summary).toContain('email to at-risk customers');
-        expect(summary).toContain('context window was nearly full');
+        expect(summary).toContain('janela de contexto estava quase cheia');
     });
 });

@@ -45,6 +45,8 @@ export default defineUnlistedScript(() => {
             body: {
                 model: string;
                 prompt: string;
+                attachments?: string;
+                attachmentContent?: string;
             };
         }
 
@@ -69,11 +71,163 @@ export default defineUnlistedScript(() => {
             return dotPath.split('.').reduce((o: any, k: string) => o?.[k], obj);
         }
 
-        // Organization ID extraction (inlined; inject.ts cannot import from lib/).
+        // Organization ID & Conversation ID extraction (inlined; inject.ts cannot import from lib/).
         // Mirrors extractOrganizationId in lib/conversation-store.ts.
         function extractOrgId(url: string): string | null {
             const m = url.match(/\/organizations\/([0-9a-f-]+)\//i);
             return m ? m[1].toLowerCase() : null;
+        }
+
+        function extractConvIdFromUrl(url: string): string | null {
+            const m = url.match(/\/chat_conversations\/([0-9a-f-]+)/i);
+            return m ? m[1].toLowerCase() : null;
+        }
+
+        // Model detection & normalization helpers (inlined; inject.ts cannot import from lib/).
+        const MODEL_ID_RE = /^claude-(opus|sonnet|haiku|fable|[0-9])[a-z0-9._-]*$/i;
+        let _lastKnownModel: string | null = null;
+        const _convModelMap = new Map<string, string>();
+
+        function normalizeModelId(raw: string): string {
+            const trimmed = raw.trim();
+            if (!trimmed) return '';
+            // Normalize dot-separated versions e.g. "claude-opus-5.5" -> "claude-opus-5-5"
+            return trimmed.replace(
+                /^(claude-(?:opus|sonnet|haiku|fable)-)(\d+)\.(\d+)/i,
+                (_, prefix: string, major: string, minor: string) => `${prefix.toLowerCase()}${major}-${minor}`,
+            );
+        }
+
+        function parseModelFromLabel(label: string): string | null {
+            const m = label.match(/\b(opus|sonnet|haiku|fable)\s+(\d+)(?:[.\s-](\d+))?\b/i);
+            if (!m) return null;
+            const family = m[1].toLowerCase();
+            const major = m[2];
+            const minor = m[3] ?? '0';
+            return `claude-${family}-${major}-${minor}`;
+        }
+
+        function detectModelFromDom(): string | null {
+            if (typeof document === 'undefined') return null;
+            try {
+                const selectors = [
+                    '[data-testid="model-selector-dropdown"]',
+                    '[data-testid*="model-selector"]',
+                    'button[aria-label*="model" i]',
+                    'button[aria-label*="modelo" i]',
+                ];
+                for (const sel of selectors) {
+                    const el = document.querySelector(sel);
+                    const text = el?.textContent?.trim();
+                    if (text) {
+                        const parsed = parseModelFromLabel(text);
+                        if (parsed) return parsed;
+                    }
+                }
+                // Fallback: scan menu trigger buttons near the composer
+                const buttons = document.querySelectorAll('button[aria-haspopup="menu"], form button');
+                for (const btn of buttons) {
+                    const text = btn.textContent?.trim();
+                    if (!text || text.length > 60) continue;
+                    const parsed = parseModelFromLabel(text);
+                    if (parsed) return parsed;
+                }
+            } catch {
+                // ignore DOM inspection errors
+            }
+            return null;
+        }
+
+        function rememberModel(model: string | null | undefined, convId?: string | null): void {
+            if (!model || model === 'unknown') return;
+            const normalized = normalizeModelId(model);
+            if (!normalized) return;
+            _lastKnownModel = normalized;
+            if (convId) _convModelMap.set(convId.toLowerCase(), normalized);
+        }
+
+        function resolveModel(explicitModel?: string | null, convId?: string | null): string {
+            if (explicitModel && explicitModel !== 'unknown') {
+                const normalized = normalizeModelId(explicitModel);
+                rememberModel(normalized, convId);
+                return normalized;
+            }
+            const domModel = detectModelFromDom();
+            if (domModel) {
+                rememberModel(domModel, convId);
+                return domModel;
+            }
+            if (convId) {
+                const mapped = _convModelMap.get(convId.toLowerCase());
+                if (mapped) return mapped;
+            }
+            if (_lastKnownModel) return _lastKnownModel;
+            return 'unknown';
+        }
+
+        // In-memory DOM prompt fallback: captures composer text on user submit so
+        // input tokens are still counted if a request payload format changes or
+        // StreamTimeline opens before PerformAction. Never persisted or sent raw.
+        let _lastSubmittedPrompt: { text: string; ts: number } | null = null;
+
+        function readComposerText(): string {
+            if (typeof document === 'undefined') return '';
+            try {
+                const el =
+                    document.querySelector('div.ProseMirror[contenteditable="true"]') ??
+                    document.querySelector('[contenteditable="true"][role="textbox"]') ??
+                    document.querySelector('fieldset textarea') ??
+                    document.querySelector('form textarea');
+                if (!el) return '';
+                if (el instanceof HTMLTextAreaElement) return el.value.trim();
+                return ((el as HTMLElement).innerText ?? el.textContent ?? '').trim();
+            } catch {
+                return '';
+            }
+        }
+
+        function captureComposerSnapshot(): void {
+            const text = readComposerText();
+            if (text.length > 0) {
+                _lastSubmittedPrompt = { text, ts: Date.now() };
+            }
+        }
+
+        if (typeof document !== 'undefined') {
+            document.addEventListener(
+                'keydown',
+                (ev) => {
+                    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+                        captureComposerSnapshot();
+                    }
+                },
+                true,
+            );
+            document.addEventListener(
+                'click',
+                (ev) => {
+                    const target = ev.target as HTMLElement | null;
+                    if (target?.closest?.('button[type="submit"], button[aria-label*="Send" i], button[aria-label*="Enviar" i]')) {
+                        captureComposerSnapshot();
+                    }
+                },
+                true,
+            );
+        }
+
+        function consumeSubmittedPrompt(): string {
+            if (_lastSubmittedPrompt && Date.now() - _lastSubmittedPrompt.ts < 10_000 && _lastSubmittedPrompt.text.length > 0) {
+                const text = _lastSubmittedPrompt.text;
+                _lastSubmittedPrompt = null;
+                return text;
+            }
+            return '';
+        }
+
+        function getCompletionFallbackPromptText(): string {
+            const submitted = consumeSubmittedPrompt();
+            if (submitted) return submitted;
+            return readComposerText();
         }
 
         // Endpoint Detection
@@ -113,6 +267,7 @@ export default defineUnlistedScript(() => {
             outputTokens?: number;
             thinkingTokens?: number;
             toolTokens?: number;
+            toolResultTokens?: number;
             cacheCreationInputTokens?: number;
             cacheReadInputTokens?: number;
             hasExactInputTokens?: boolean;
@@ -194,11 +349,15 @@ export default defineUnlistedScript(() => {
             outputTokens: number;
             thinkingTokens: number;
             toolTokens: number;
+            toolResultTokens: number;
             cacheCreationInputTokens: number;
             cacheReadInputTokens: number;
             model: string;
             hasRealInputTokens: boolean;
             hasRealOutputTokens: boolean;
+            messageStartCount: number;
+            completedStepOutputTokens: number;
+            currentStepOutputTokens: number;
         }
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -208,6 +367,7 @@ export default defineUnlistedScript(() => {
             health: HealthState,
             summary: StreamSummary,
             promptText: string,
+            attachmentText: string,
         ) {
             const { events, paths } = config;
             const type = evt.type;
@@ -215,14 +375,24 @@ export default defineUnlistedScript(() => {
             if (type === events.streamStart) {
                 health.sawMessageStart = true;
 
-                // Capture authoritative model from message_start if request body missed it.
+                // Multi-step tool-use loops emit multiple message_start events inside
+                // one /completion stream. Preserve output tokens from completed steps.
+                if (summary.messageStartCount > 0 && summary.currentStepOutputTokens > 0) {
+                    summary.completedStepOutputTokens += summary.currentStepOutputTokens;
+                    summary.currentStepOutputTokens = 0;
+                }
+                summary.messageStartCount++;
+
+                // Capture authoritative model from message_start (server-confirmed model always wins).
                 const sseModel = paths.messageModel ? getPath(evt, paths.messageModel) : undefined;
-                if (typeof sseModel === 'string' && sseModel.length > 0 && (summary.model === 'unknown' || !summary.model)) {
-                    summary.model = sseModel;
+                if (typeof sseModel === 'string' && sseModel.length > 0) {
+                    summary.model = normalizeModelId(sseModel);
+                    rememberModel(summary.model);
                 }
 
                 // Prefer the exact input_tokens from the SSE stream over any estimate.
                 // message_start carries message.usage.input_tokens, plus optional cache fields.
+                // Note: input_tokens === 0 is valid when 100% of the prompt hits cache.
                 const realInputTokens = paths.contextInputTokens
                     ? getPath(evt, paths.contextInputTokens)
                     : undefined;
@@ -233,14 +403,18 @@ export default defineUnlistedScript(() => {
                     ? getPath(evt, paths.cacheReadInputTokens)
                     : undefined;
 
-                if (typeof cacheCreation === 'number' && cacheCreation > 0) {
+                const hasValidCacheCreation = typeof cacheCreation === 'number' && Number.isFinite(cacheCreation) && cacheCreation >= 0;
+                const hasValidCacheRead = typeof cacheRead === 'number' && Number.isFinite(cacheRead) && cacheRead >= 0;
+                const hasValidInput = typeof realInputTokens === 'number' && Number.isFinite(realInputTokens) && realInputTokens >= 0;
+
+                if (hasValidCacheCreation) {
                     summary.cacheCreationInputTokens = cacheCreation;
                 }
-                if (typeof cacheRead === 'number' && cacheRead > 0) {
+                if (hasValidCacheRead) {
                     summary.cacheReadInputTokens = cacheRead;
                 }
 
-                if (typeof realInputTokens === 'number' && realInputTokens > 0) {
+                if (hasValidInput && (realInputTokens > 0 || (hasValidCacheCreation && cacheCreation > 0) || (hasValidCacheRead && cacheRead > 0))) {
                     summary.inputTokens = realInputTokens;
                     summary.hasRealInputTokens = true;
                     console.log(
@@ -249,8 +423,9 @@ export default defineUnlistedScript(() => {
                         (summary.cacheReadInputTokens > 0 ? ` | cache_read: ${summary.cacheReadInputTokens}` : '') +
                         ' (exact from SSE)',
                     );
-                } else {
-                    summary.inputTokens = promptText ? Math.round(promptText.length / 4) : 0;
+                } else if (!summary.hasRealInputTokens) {
+                    const combinedChars = promptText.length + attachmentText.length;
+                    summary.inputTokens = combinedChars > 0 ? Math.round(combinedChars / 4) : 0;
                     console.log(`[LCO] ${events.streamStart} : input: ~${summary.inputTokens} tokens (chars/4 estimate)`);
                 }
             }
@@ -322,7 +497,8 @@ export default defineUnlistedScript(() => {
                     ? getPath(evt, paths.outputTokens)
                     : undefined;
                 if (typeof realOutputTokens === 'number' && realOutputTokens > 0) {
-                    summary.outputTokens = realOutputTokens;
+                    summary.currentStepOutputTokens = realOutputTokens;
+                    summary.outputTokens = summary.completedStepOutputTokens + realOutputTokens;
                     summary.hasRealOutputTokens = true;
                 }
                 console.log(
@@ -346,6 +522,7 @@ export default defineUnlistedScript(() => {
             stream: ReadableStream<Uint8Array>,
             requestModel: string,
             promptText: string,
+            attachmentText: string,
             orgId: string | null,
         ) {
             const reader = stream.getReader();
@@ -368,12 +545,16 @@ export default defineUnlistedScript(() => {
                 outputTokens: 0,
                 thinkingTokens: 0,
                 toolTokens: 0,
+                toolResultTokens: 0,
                 cacheCreationInputTokens: 0,
                 cacheReadInputTokens: 0,
                 model: requestModel,
                 // Set to true when message_start / message_delta yields exact token values from SSE.
                 hasRealInputTokens: false,
                 hasRealOutputTokens: false,
+                messageStartCount: 0,
+                completedStepOutputTokens: 0,
+                currentStepOutputTokens: 0,
             };
 
             // Accumulates all output channels synchronously; BPE counted once on stream end
@@ -381,6 +562,49 @@ export default defineUnlistedScript(() => {
             let outputTextBuffer = '';
             let thinkingTextBuffer = '';
             let toolJsonBuffer = '';
+            // Accumulates server-injected tool_result / web_search_tool_result payloads
+            // that enter the conversation context for subsequent turns.
+            let toolResultTextBuffer = '';
+
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            function accumulateContentBlockStart(evt: any): void {
+                if (evt.type !== INJECT_CONFIG.events.contentBlockStart) return;
+                const block = evt.content_block;
+                if (!block || typeof block !== 'object') return;
+                const blockType = typeof block.type === 'string' ? block.type : '';
+                if (blockType === 'tool_use' && typeof block.name === 'string') {
+                    toolJsonBuffer += block.name;
+                    if (block.input && typeof block.input === 'object') {
+                        try {
+                            const serialized = JSON.stringify(block.input);
+                            if (serialized && serialized !== '{}') toolJsonBuffer += serialized;
+                        } catch {
+                            // ignore non-serializable
+                        }
+                    }
+                } else if (blockType.includes('tool_result') && block.content !== undefined) {
+                    if (typeof block.content === 'string') {
+                        toolResultTextBuffer += block.content + '\n';
+                    } else if (Array.isArray(block.content)) {
+                        for (const item of block.content) {
+                            if (typeof item === 'string') {
+                                toolResultTextBuffer += item + '\n';
+                            } else if (item && typeof item === 'object') {
+                                const text = item.text ?? item.snippet ?? item.title ?? item.content;
+                                if (typeof text === 'string' && text.length > 0) {
+                                    toolResultTextBuffer += text + '\n';
+                                }
+                            }
+                        }
+                    } else if (typeof block.content === 'object' && block.content !== null) {
+                        try {
+                            toolResultTextBuffer += JSON.stringify(block.content) + '\n';
+                        } catch {
+                            // ignore
+                        }
+                    }
+                }
+            }
 
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             function accumulateContentDelta(evt: any, updateLiveEstimate: boolean): void {
@@ -440,6 +664,7 @@ export default defineUnlistedScript(() => {
                         ...(summary.toolTokens > 0 ? { toolTokens: summary.toolTokens } : {}),
                         ...(summary.cacheCreationInputTokens > 0 ? { cacheCreationInputTokens: summary.cacheCreationInputTokens } : {}),
                         ...(summary.cacheReadInputTokens > 0 ? { cacheReadInputTokens: summary.cacheReadInputTokens } : {}),
+                        hasExactInputTokens: summary.hasRealInputTokens,
                         model: summary.model,
                         ...(orgId ? { organizationId: orgId } : {}),
                     });
@@ -494,7 +719,8 @@ export default defineUnlistedScript(() => {
                         try {
                             const evt = JSON.parse(raw);
                             health.chunksProcessed++;
-                            handleProviderEvent(evt, INJECT_CONFIG, health, summary, promptText);
+                            handleProviderEvent(evt, INJECT_CONFIG, health, summary, promptText, attachmentText);
+                            accumulateContentBlockStart(evt);
 
                             // Accumulate text, thinking, and tool JSON deltas synchronously.
                             accumulateContentDelta(evt, true);
@@ -525,7 +751,8 @@ export default defineUnlistedScript(() => {
                         try {
                             const evt = JSON.parse(raw);
                             health.chunksProcessed++;
-                            handleProviderEvent(evt, INJECT_CONFIG, health, summary, promptText);
+                            handleProviderEvent(evt, INJECT_CONFIG, health, summary, promptText, attachmentText);
+                            accumulateContentBlockStart(evt);
                             accumulateContentDelta(evt, false);
                         } catch {
                             console.debug('[LCO] Skipped malformed JSON in final buffer flush');
@@ -546,17 +773,28 @@ export default defineUnlistedScript(() => {
                 // message_start event.
                 // Output: if message_delta provided exact usage.output_tokens, keep it as
                 // total outputTokens while still counting thinking/tool breakdown via BPE.
-                const [textCount, thinkingCount, toolCount] = await Promise.all([
+                const [textCount, thinkingCount, toolCount, toolResultCount] = await Promise.all([
                     countTokens(outputTextBuffer),
                     countTokens(thinkingTextBuffer),
                     countTokens(toolJsonBuffer),
+                    countTokens(toolResultTextBuffer),
                 ]);
                 if (!summary.hasRealInputTokens) {
-                    const inputCount = await countTokens(promptText);
-                    if (inputCount > 0) summary.inputTokens = inputCount;
+                    const effectivePrompt = promptText || getCompletionFallbackPromptText();
+                    const combinedInputText = attachmentText
+                        ? (effectivePrompt ? `${effectivePrompt}\n${attachmentText}` : attachmentText)
+                        : effectivePrompt;
+                    if (combinedInputText.length > 0) {
+                        const inputCount = await countTokens(combinedInputText);
+                        summary.inputTokens = inputCount > 0 ? inputCount : Math.max(1, Math.round(combinedInputText.length / 4));
+                    }
+                }
+                if (summary.model === 'unknown' || !summary.model) {
+                    summary.model = resolveModel(null);
                 }
                 if (thinkingCount > 0) summary.thinkingTokens = thinkingCount;
                 if (toolCount > 0) summary.toolTokens = toolCount;
+                if (toolResultCount > 0) summary.toolResultTokens = toolResultCount;
                 if (!summary.hasRealOutputTokens) {
                     const bpeTotalOutput = textCount + thinkingCount + toolCount;
                     if (bpeTotalOutput > 0) summary.outputTokens = bpeTotalOutput;
@@ -595,6 +833,7 @@ export default defineUnlistedScript(() => {
                     outputTokens: summary.outputTokens,
                     ...(summary.thinkingTokens > 0 ? { thinkingTokens: summary.thinkingTokens } : {}),
                     ...(summary.toolTokens > 0 ? { toolTokens: summary.toolTokens } : {}),
+                    ...(summary.toolResultTokens > 0 ? { toolResultTokens: summary.toolResultTokens } : {}),
                     ...(summary.cacheCreationInputTokens > 0 ? { cacheCreationInputTokens: summary.cacheCreationInputTokens } : {}),
                     ...(summary.cacheReadInputTokens > 0 ? { cacheReadInputTokens: summary.cacheReadInputTokens } : {}),
                     hasExactInputTokens: summary.hasRealInputTokens,
@@ -692,8 +931,8 @@ export default defineUnlistedScript(() => {
         async function extractModelAndPromptFromRequest(
             input: RequestInfo | URL,
             init?: RequestInit,
-        ): Promise<{ model: string; prompt: string }> {
-            const result = { model: 'unknown', prompt: '' };
+        ): Promise<{ model: string; prompt: string; attachmentText: string }> {
+            const result = { model: 'unknown', prompt: '', attachmentText: '' };
             try {
                 let bodyStr: string | null = null;
                 const body = init?.body;
@@ -711,6 +950,12 @@ export default defineUnlistedScript(() => {
                     bodyStr = (gzipHeader || isGzipMagicBytes(bytes))
                         ? await decompressGzipBytes(bytes)
                         : new TextDecoder().decode(bytes);
+                } else if (typeof Blob !== 'undefined' && body instanceof Blob) {
+                    const buf = await body.arrayBuffer();
+                    const bytes = new Uint8Array(buf);
+                    bodyStr = (gzipHeader || isGzipMagicBytes(bytes))
+                        ? await decompressGzipBytes(bytes)
+                        : new TextDecoder().decode(bytes);
                 } else if (!body && typeof Request !== 'undefined' && input instanceof Request) {
                     // Clone before reading so the original Request body remains unconsumed for nativeFetch.
                     const cloned = input.clone();
@@ -725,11 +970,38 @@ export default defineUnlistedScript(() => {
                 const parsed = JSON.parse(bodyStr);
                 const modelField = INJECT_CONFIG.body.model;
                 const promptField = INJECT_CONFIG.body.prompt;
+                const attachmentsField = INJECT_CONFIG.body.attachments || 'attachments';
+                const attachmentContentField = INJECT_CONFIG.body.attachmentContent || 'extracted_content';
                 if (typeof parsed[modelField] === 'string' && parsed[modelField]) {
-                    result.model = parsed[modelField];
+                    result.model = normalizeModelId(parsed[modelField]);
                 }
                 if (typeof parsed[promptField] === 'string' && parsed[promptField]) {
                     result.prompt = parsed[promptField];
+                } else if (typeof parsed.text === 'string' && parsed.text) {
+                    result.prompt = parsed.text;
+                } else if (typeof parsed.message === 'string' && parsed.message) {
+                    result.prompt = parsed.message;
+                } else if (Array.isArray(parsed.content)) {
+                    const textParts: string[] = [];
+                    for (const part of parsed.content) {
+                        if (typeof part === 'string') textParts.push(part);
+                        else if (part && typeof part === 'object' && typeof part.text === 'string') textParts.push(part.text);
+                    }
+                    if (textParts.length > 0) result.prompt = textParts.join('\n');
+                }
+                if (Array.isArray(parsed[attachmentsField])) {
+                    const chunks: string[] = [];
+                    for (const att of parsed[attachmentsField]) {
+                        if (att && typeof att === 'object') {
+                            const content = att[attachmentContentField] ?? att.content;
+                            if (typeof content === 'string' && content.length > 0) {
+                                chunks.push(content);
+                            }
+                        }
+                    }
+                    if (chunks.length > 0) {
+                        result.attachmentText = chunks.join('\n');
+                    }
                 }
                 return result;
             } catch {
@@ -768,7 +1040,11 @@ export default defineUnlistedScript(() => {
             }
 
             if (isCompletionEndpoint(url)) {
-                const { model, prompt } = await extractModelAndPromptFromRequest(input, init);
+                const extracted = await extractModelAndPromptFromRequest(input, init);
+                const convId = extractConvIdFromUrl(url);
+                const model = resolveModel(extracted.model, convId);
+                const prompt = extracted.prompt || (!extracted.attachmentText ? getCompletionFallbackPromptText() : '');
+                const attachmentText = extracted.attachmentText;
                 const organizationId = extractOrgId(url);
                 console.log(`[LCO] Intercepted completion request: ${url.slice(-80)} | model: ${model}`);
 
@@ -776,10 +1052,11 @@ export default defineUnlistedScript(() => {
                 // request fires. This guarantees the content script gets a cost
                 // estimate even if the compose box DOM observer failed to attach
                 // (e.g., claude.ai changed their DOM structure).
-                if (prompt.length > 0) {
+                const combinedDraftChars = prompt.length + attachmentText.length;
+                if (combinedDraftChars > 0) {
                     postSecureBatch({
                         type: 'DRAFT_ESTIMATE',
-                        draftCharCount: prompt.length,
+                        draftCharCount: combinedDraftChars,
                     });
                 }
 
@@ -807,7 +1084,7 @@ export default defineUnlistedScript(() => {
                         headers: response.headers,
                     });
 
-                    decodeSSEStream(monitorStream, model, prompt, organizationId).catch((err) => {
+                    decodeSSEStream(monitorStream, model, prompt, attachmentText, organizationId).catch((err) => {
                         console.error('[LCO-ERROR] SSE decoder failed:', err);
                     });
 
@@ -878,12 +1155,15 @@ export default defineUnlistedScript(() => {
             let result = 0;
             let shift = 0;
             let pos = offset;
-            while (pos < bytes.length) {
+            // Protobuf varints are up to 10 bytes (64-bit, including negative int32/int64).
+            // Consume all continuation bytes so 64-bit varints never abort walkProtobuf.
+            for (let i = 0; i < 10 && pos < bytes.length; i++) {
                 const b = bytes[pos++];
-                result += (b & 0x7f) * Math.pow(2, shift);
+                if (shift <= 49) {
+                    result += (b & 0x7f) * Math.pow(2, shift);
+                }
                 if ((b & 0x80) === 0) return { value: result, next: pos };
                 shift += 7;
-                if (shift > 53) return null;
             }
             return null;
         }
@@ -959,6 +1239,88 @@ export default defineUnlistedScript(() => {
             return parsedFields > 0 && pos === bytes.length;
         }
 
+        async function unwrapConnectPayloads(bytes: Uint8Array): Promise<Uint8Array[]> {
+            if (bytes.length === 0) return [];
+            let data = bytes;
+            if (isGzipMagicBytes(data)) {
+                try {
+                    data = await gunzipBytes(data);
+                } catch {
+                    return [];
+                }
+            }
+            // Check for 5-byte Connect-RPC envelope(s): [flags (0x00|0x01), 4-byte BE length, payload...]
+            if (data.length >= 5 && (data[0] === 0x00 || data[0] === 0x01)) {
+                const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+                const firstLen = view.getUint32(1, false);
+                if (firstLen > 0 && 5 + firstLen <= data.length) {
+                    const frames: Uint8Array[] = [];
+                    let offset = 0;
+                    while (offset + 5 <= data.length) {
+                        const flags = data[offset];
+                        if (flags !== 0x00 && flags !== 0x01 && flags !== 0x02) break;
+                        const len = view.getUint32(offset + 1, false);
+                        if (offset + 5 + len > data.length) break;
+                        let framePayload = data.subarray(offset + 5, offset + 5 + len);
+                        offset += 5 + len;
+                        if (flags === 0x02) continue;
+                        if (flags === 0x01) {
+                            try {
+                                framePayload = await gunzipBytes(framePayload);
+                            } catch {
+                                continue;
+                            }
+                        }
+                        if (framePayload.length > 0) frames.push(framePayload);
+                    }
+                    if (frames.length > 0) return frames;
+                }
+            }
+            return [data];
+        }
+
+        function extractFromJsonValue(
+            value: unknown,
+            out: { model: string | null; prompt: string; fallbackStrings: string[] },
+            depth = 0,
+        ): void {
+            if (depth > 15 || value === null || value === undefined) return;
+            if (typeof value === 'string') {
+                const s = value.trim();
+                if (!s) return;
+                if (MODEL_ID_RE.test(s)) {
+                    out.model = normalizeModelId(s);
+                } else if (!isRpcNoiseString(s, '')) {
+                    out.fallbackStrings.push(s);
+                }
+                return;
+            }
+            if (Array.isArray(value)) {
+                for (const item of value) extractFromJsonValue(item, out, depth + 1);
+                return;
+            }
+            if (typeof value === 'object') {
+                for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+                    const kl = k.toLowerCase();
+                    if (typeof v === 'string' && v.trim().length > 0) {
+                        if ((kl === 'model' || kl === 'modelid' || kl === 'model_id') && MODEL_ID_RE.test(v.trim())) {
+                            out.model = normalizeModelId(v.trim());
+                            continue;
+                        }
+                        if (
+                            (kl === 'prompt' || kl === 'text' || kl === 'message' || kl === 'query' || kl === 'extracted_content') &&
+                            !isRpcNoiseString(v, '') &&
+                            v.length > out.prompt.length
+                        ) {
+                            out.prompt = v;
+                            continue;
+                        }
+                    }
+                    extractFromJsonValue(v, out, depth + 1);
+                }
+            }
+        }
+
         function extractTopicHint(text: string): string {
             if (!text) return '';
             const MAX = 120;
@@ -987,60 +1349,129 @@ export default defineUnlistedScript(() => {
             if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
             if (/^(sess_|dgrp_|cblk_|cse_|msg_|org_|usr_)/i.test(s)) return true;
             if (/^type\.googleapis\.com\//i.test(s)) return true;
-            if (/^claude-(opus|sonnet|haiku|[0-9])/i.test(s)) return true;
+            if (/^claude-(opus|sonnet|haiku|fable|[0-9])/i.test(s)) return true;
             if (/^v\d+;lane=/i.test(s)) return true;
             if (/^[0-9a-f]{8}-.*:[a-z0-9_]+-[0-9a-f]{16,}$/i.test(s)) return true;
             if (/^[a-z]{2}-[A-Z]{2}$/.test(s)) return true;
             if (/^(America|Europe|Asia|Africa|Australia|Pacific|UTC)\//.test(s)) return true;
-            if (/^(out_of_credits|five_hour|seven_day|5h|7d|cadence|web_claude_ai|SandboxFileActivity|WorkspaceUpgradeState|WorkspaceUnsupportedActions)$/.test(s)) return true;
+            if (/^(out_of_credits|five_hour|seven_day|5h|7d|cadence|web_claude_ai|SandboxFileActivity|WorkspaceUpgradeState|WorkspaceUnsupportedActions|default|auto|low|medium|high|max|enabled|disabled|true|false|assistant|user|thinking|text)$/.test(s)) return true;
             return false;
         }
 
-        function extractRpcPromptAndModel(bodyBytes: Uint8Array): { model: string; prompt: string } {
-            const strings: string[] = [];
-            const doubles: number[] = [];
-            walkProtobuf(bodyBytes, strings, doubles);
-            let model = 'claude-sonnet-4-6';
+        async function extractRpcPromptAndModel(
+            bodyBytes: Uint8Array,
+        ): Promise<{ model: string | null; prompt: string }> {
+            const payloads = await unwrapConnectPayloads(bodyBytes);
+            let model: string | null = null;
             let prompt = '';
-            for (const s of strings) {
-                if (/^claude-(opus|sonnet|haiku|[0-9])[a-z0-9.-]*$/i.test(s)) {
-                    model = s;
-                } else if (!isRpcNoiseString(s, '') && s.length > prompt.length) {
-                    prompt = s;
+
+            for (const payload of payloads) {
+                // First try JSON (Connect unary JSON or JSON-framed payload)
+                const asText = isPrintableUtf8(payload)?.trim();
+                if (asText && (asText.startsWith('{') || asText.startsWith('['))) {
+                    try {
+                        const parsed = JSON.parse(asText);
+                        const jsonOut: { model: string | null; prompt: string; fallbackStrings: string[] } = {
+                            model: null,
+                            prompt: '',
+                            fallbackStrings: [],
+                        };
+                        extractFromJsonValue(parsed, jsonOut);
+                        if (jsonOut.model) model = jsonOut.model;
+                        if (jsonOut.prompt.length > prompt.length) {
+                            prompt = jsonOut.prompt;
+                        } else if (!prompt) {
+                            for (const fs of jsonOut.fallbackStrings) {
+                                if (fs.length > prompt.length) prompt = fs;
+                            }
+                        }
+                        continue;
+                    } catch {
+                        // not valid JSON; fall through to protobuf walk
+                    }
+                }
+
+                const strings: string[] = [];
+                const doubles: number[] = [];
+                walkProtobuf(payload, strings, doubles);
+                for (const s of strings) {
+                    if (MODEL_ID_RE.test(s)) {
+                        model = normalizeModelId(s);
+                    } else if (!isRpcNoiseString(s, '') && s.length > prompt.length) {
+                        prompt = s;
+                    }
                 }
             }
             return { model, prompt };
         }
 
+        let activeRpcStream: {
+            convId: string | null;
+            attachAction: (action: PendingRpcAction) => void;
+        } | null = null;
+
         async function decodeConnectRpcStream(
             stream: ReadableStream<Uint8Array>,
             action: PendingRpcAction | null,
+            streamOrgId: string | null,
+            streamConvId: string | null,
         ) {
             const reader = stream.getReader();
             const decoder = new TextDecoder();
             let sseBuffer = '';
-            let model = action?.model || 'claude-sonnet-4-6';
-            const promptText = action?.prompt || '';
-            const orgId = action?.orgId ?? null;
-            const convId = action?.convId ?? null;
+            let orgId = action?.orgId ?? streamOrgId ?? null;
+            let convId = action?.convId ?? streamConvId ?? null;
+            let model = resolveModel(action?.model, convId);
+            let promptText = action?.prompt || '';
             let textBuffer = '';
-            let completed = false;
-            let inputTokensEstimate = 0;
+            let turnActive = promptText.length > 0;
+            let completed = !turnActive;
+            let inputTokensEstimate = promptText.length > 0 ? Math.max(1, Math.round(promptText.length / 4)) : 0;
 
-            if (promptText) {
-                countTokens(promptText).then((c) => {
+            function refreshInputEstimate(text: string): void {
+                if (!text) return;
+                inputTokensEstimate = Math.max(1, Math.round(text.length / 4));
+                countTokens(text).then((c) => {
                     if (c > 0) inputTokensEstimate = c;
                 }).catch(() => {});
             }
 
+            if (promptText) {
+                refreshInputEstimate(promptText);
+            }
+
+            const streamHandle = {
+                convId,
+                attachAction(nextAction: PendingRpcAction) {
+                    if (nextAction.orgId && !orgId) orgId = nextAction.orgId;
+                    if (nextAction.convId && !convId) {
+                        convId = nextAction.convId;
+                        streamHandle.convId = convId;
+                    }
+                    if (nextAction.model && nextAction.model !== 'unknown') {
+                        model = normalizeModelId(nextAction.model);
+                        rememberModel(model, convId);
+                    }
+                    // Only activate a new turn when a real user prompt was submitted.
+                    if (!nextAction.prompt) return;
+                    turnActive = true;
+                    completed = false;
+                    textBuffer = '';
+                    promptText = nextAction.prompt;
+                    refreshInputEstimate(promptText);
+                },
+            };
+            activeRpcStream = streamHandle;
+
             const batchInterval = setInterval(() => {
-                if (textBuffer.length === 0) return;
+                if (!turnActive || completed || textBuffer.length === 0) return;
                 countTokens(textBuffer).then((outCount) => {
-                    if (completed) return;
+                    if (!turnActive || completed) return;
+                    const resolvedOut = outCount > 0 ? outCount : Math.max(1, Math.round(textBuffer.length / 4));
                     postSecureBatch({
                         type: 'TOKEN_BATCH',
                         inputTokens: inputTokensEstimate,
-                        outputTokens: outCount,
+                        outputTokens: resolvedOut,
                         model,
                         ...(orgId ? { organizationId: orgId } : {}),
                         ...(convId ? { conversationId: convId } : {}),
@@ -1049,15 +1480,28 @@ export default defineUnlistedScript(() => {
             }, 200);
 
             async function finalizeRpcTurn() {
-                if (completed) return;
+                if (!turnActive || completed) return;
                 completed = true;
-                clearInterval(batchInterval);
-                if (!textBuffer && !promptText) return;
+                turnActive = false;
 
-                const [inCount, outCount] = await Promise.all([
+                // Never emit a phantom turn if no assistant output was received
+                // (e.g. model switch, settings update, or empty stream recycle).
+                if (!textBuffer) return;
+
+                if (!model || model === 'unknown') {
+                    model = resolveModel(null, convId);
+                }
+
+                const [rawInCount, rawOutCount] = await Promise.all([
                     promptText ? countTokens(promptText) : Promise.resolve(0),
                     textBuffer ? countTokens(textBuffer) : Promise.resolve(0),
                 ]);
+                const inCount = rawInCount > 0
+                    ? rawInCount
+                    : (promptText.length > 0 ? Math.max(1, Math.round(promptText.length / 4)) : 0);
+                const outCount = rawOutCount > 0
+                    ? rawOutCount
+                    : (textBuffer.length > 0 ? Math.max(1, Math.round(textBuffer.length / 4)) : 0);
 
                 const promptLength = promptText.length;
                 const hasCodeBlock = promptText.includes('```');
@@ -1131,8 +1575,9 @@ export default defineUnlistedScript(() => {
                         walkProtobuf(payload, strings, doubles);
 
                         for (const s of strings) {
-                            if (/^claude-(opus|sonnet|haiku|[0-9])[a-z0-9.-]*$/i.test(s)) {
-                                model = s;
+                            if (MODEL_ID_RE.test(s)) {
+                                model = normalizeModelId(s);
+                                rememberModel(model, convId);
                             }
                         }
 
@@ -1142,19 +1587,37 @@ export default defineUnlistedScript(() => {
                         if (has5h || has7d) {
                             const fractions = doubles.filter((d) => d >= 0 && d <= 1);
                             if (fractions.length > 0) {
-                                const util5h = fractions[0];
-                                const util7d = fractions.length > 1 ? fractions[1] : undefined;
-                                postSecureBatch({
-                                    type: 'MESSAGE_LIMIT_UPDATE',
-                                    messageLimitUtilization: util5h,
-                                    fiveHourUtilization: util5h * 100,
-                                    ...(typeof util7d === 'number' ? { sevenDayUtilization: util7d * 100 } : {}),
-                                });
+                                let util5h: number | undefined;
+                                let util7d: number | undefined;
+                                if (has5h && has7d) {
+                                    const idx5h = strings.indexOf('5h');
+                                    const idx7d = strings.indexOf('7d');
+                                    if (idx7d < idx5h && fractions.length > 1) {
+                                        util7d = fractions[0];
+                                        util5h = fractions[1];
+                                    } else {
+                                        util5h = fractions[0];
+                                        util7d = fractions.length > 1 ? fractions[1] : undefined;
+                                    }
+                                } else if (has5h) {
+                                    util5h = fractions[0];
+                                } else if (has7d) {
+                                    util7d = fractions[0];
+                                }
+
+                                if (typeof util5h === 'number' || typeof util7d === 'number') {
+                                    postSecureBatch({
+                                        type: 'MESSAGE_LIMIT_UPDATE',
+                                        ...(typeof util5h === 'number' ? { messageLimitUtilization: util5h, fiveHourUtilization: util5h * 100 } : {}),
+                                        ...(typeof util7d === 'number' ? { sevenDayUtilization: util7d * 100 } : {}),
+                                    });
+                                }
                             }
                         }
 
-                        // Extract assistant text chunks (ignore frame metadata & echoed prompt)
-                        if (!has5h && !has7d && !strings.includes('out_of_credits')) {
+                        // Extract assistant text chunks only while a user turn is active
+                        // (ignore model-switch/settings frames, metadata & echoed prompt)
+                        if (turnActive && !has5h && !has7d && !strings.includes('out_of_credits')) {
                             for (const s of strings) {
                                 if (!isRpcNoiseString(s, promptText)) {
                                     textBuffer += s;
@@ -1165,6 +1628,9 @@ export default defineUnlistedScript(() => {
                 }
             } finally {
                 clearInterval(batchInterval);
+                if (activeRpcStream === streamHandle) {
+                    activeRpcStream = null;
+                }
                 await finalizeRpcTurn();
             }
         }
@@ -1195,37 +1661,60 @@ export default defineUnlistedScript(() => {
                 }
 
                 if (url.includes('/PerformAction')) {
-                    let model = 'claude-sonnet-4-6';
+                    let extractedModel: string | null = null;
                     let prompt = '';
                     try {
                         let bytes: Uint8Array | null = null;
                         const body = init?.body;
-                        if (body instanceof Uint8Array) {
+                        if (typeof body === 'string') {
+                            bytes = new TextEncoder().encode(body);
+                        } else if (body instanceof Uint8Array) {
                             bytes = body;
                         } else if (body instanceof ArrayBuffer) {
                             bytes = new Uint8Array(body);
                         } else if (ArrayBuffer.isView(body)) {
                             bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+                        } else if (typeof Blob !== 'undefined' && body instanceof Blob) {
+                            bytes = new Uint8Array(await body.arrayBuffer());
                         } else if (input instanceof Request && input.body) {
                             bytes = new Uint8Array(await input.clone().arrayBuffer());
                         }
                         if (bytes) {
-                            const extracted = extractRpcPromptAndModel(bytes);
-                            model = extracted.model;
+                            const extracted = await extractRpcPromptAndModel(bytes);
+                            extractedModel = extracted.model;
                             prompt = extracted.prompt;
                         }
                     } catch {
                         // non-critical
                     }
-                    console.log(`[LCO] [RPC] PerformAction | model: ${model} | promptLen: ${prompt.length}`);
-                    pendingRpcAction = {
-                        orgId: rpcOrgId ? rpcOrgId.toLowerCase() : null,
-                        convId: rpcConvId ? rpcConvId.toLowerCase() : null,
-                        model,
-                        prompt,
-                        timestamp: Date.now(),
-                    };
-                    if (prompt.length > 0) {
+                    const normalizedConvId = rpcConvId ? rpcConvId.toLowerCase() : null;
+                    if (extractedModel) {
+                        rememberModel(extractedModel, normalizedConvId);
+                    }
+                    const model = resolveModel(extractedModel, normalizedConvId);
+                    if (!prompt) {
+                        // Only fall back to a prompt the user actively submitted in the composer
+                        // (never re-read past messages from chat history on model switches).
+                        prompt = consumeSubmittedPrompt();
+                    }
+                    if (!prompt) {
+                        // Non-message PerformAction (e.g., switching model or toggling settings):
+                        // remember the selected model for the next turn, but do NOT trigger a turn.
+                        console.log(`[LCO] [RPC] PerformAction (non-message) | model: ${model}`);
+                    } else {
+                        console.log(`[LCO] [RPC] PerformAction | model: ${model} | promptLen: ${prompt.length}`);
+                        const action: PendingRpcAction = {
+                            orgId: rpcOrgId ? rpcOrgId.toLowerCase() : null,
+                            convId: normalizedConvId,
+                            model,
+                            prompt,
+                            timestamp: Date.now(),
+                        };
+                        if (activeRpcStream && (!activeRpcStream.convId || !normalizedConvId || activeRpcStream.convId === normalizedConvId)) {
+                            activeRpcStream.attachAction(action);
+                        } else {
+                            pendingRpcAction = action;
+                        }
                         postSecureBatch({
                             type: 'DRAFT_ESTIMATE',
                             draftCharCount: prompt.length,
@@ -1246,7 +1735,12 @@ export default defineUnlistedScript(() => {
                         });
                         const action = pendingRpcAction;
                         pendingRpcAction = null;
-                        decodeConnectRpcStream(monitorStream, action).catch((err) => {
+                        decodeConnectRpcStream(
+                            monitorStream,
+                            action,
+                            rpcOrgId ? rpcOrgId.toLowerCase() : null,
+                            rpcConvId ? rpcConvId.toLowerCase() : null,
+                        ).catch((err) => {
                             console.error('[LCO-ERROR] Connect-RPC decoder failed:', err);
                         });
                         return cleanResponse;

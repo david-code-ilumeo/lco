@@ -75,38 +75,38 @@ describe('formatModel', () => {
 describe('formatRelativeTime', () => {
     const now = new Date('2026-04-03T12:00:00Z').getTime();
 
-    it('returns "just now" for timestamps within 60 seconds', () => {
-        expect(formatRelativeTime(now - 30_000, now)).toBe('just now');
-        expect(formatRelativeTime(now - 59_000, now)).toBe('just now');
-        expect(formatRelativeTime(now, now)).toBe('just now');
+    it('returns "agora" for timestamps within 60 seconds', () => {
+        expect(formatRelativeTime(now - 30_000, now)).toBe('agora');
+        expect(formatRelativeTime(now - 59_000, now)).toBe('agora');
+        expect(formatRelativeTime(now, now)).toBe('agora');
     });
 
-    it('returns "just now" for future timestamps', () => {
-        expect(formatRelativeTime(now + 60_000, now)).toBe('just now');
+    it('returns "agora" for future timestamps', () => {
+        expect(formatRelativeTime(now + 60_000, now)).toBe('agora');
     });
 
     it('returns minutes ago', () => {
-        expect(formatRelativeTime(now - 5 * 60_000, now)).toBe('5m ago');
-        expect(formatRelativeTime(now - 59 * 60_000, now)).toBe('59m ago');
+        expect(formatRelativeTime(now - 5 * 60_000, now)).toBe('há 5m');
+        expect(formatRelativeTime(now - 59 * 60_000, now)).toBe('há 59m');
     });
 
     it('returns hours ago', () => {
-        expect(formatRelativeTime(now - 2 * 3600_000, now)).toBe('2h ago');
-        expect(formatRelativeTime(now - 23 * 3600_000, now)).toBe('23h ago');
+        expect(formatRelativeTime(now - 2 * 3600_000, now)).toBe('há 2h');
+        expect(formatRelativeTime(now - 23 * 3600_000, now)).toBe('há 23h');
     });
 
-    it('returns "yesterday" for 24-48 hours ago', () => {
-        expect(formatRelativeTime(now - 25 * 3600_000, now)).toBe('yesterday');
-        expect(formatRelativeTime(now - 47 * 3600_000, now)).toBe('yesterday');
+    it('returns "ontem" for 24-48 hours ago', () => {
+        expect(formatRelativeTime(now - 25 * 3600_000, now)).toBe('ontem');
+        expect(formatRelativeTime(now - 47 * 3600_000, now)).toBe('ontem');
     });
 
     it('returns month + day for older timestamps', () => {
-        // 3 days ago: Mar 31
+        // 3 days ago: 31 de mar
         const threeDaysAgo = now - 3 * 86400_000;
-        expect(formatRelativeTime(threeDaysAgo, now)).toBe('Mar 31');
+        expect(formatRelativeTime(threeDaysAgo, now)).toBe('31 de mar');
 
-        // 30 days ago: Mar 4
+        // 30 days ago: 4 de mar
         const thirtyDaysAgo = now - 30 * 86400_000;
-        expect(formatRelativeTime(thirtyDaysAgo, now)).toBe('Mar 4');
+        expect(formatRelativeTime(thirtyDaysAgo, now)).toBe('4 de mar');
     });
 });

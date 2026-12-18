@@ -176,7 +176,7 @@ describe('agent pipeline: degrading mid-conversation', () => {
 
     it('degrading coaching is non-empty', () => {
         expect(health.coaching.length).toBeGreaterThan(0);
-        expect(health.label).toBe('Degrading');
+        expect(health.label).toBe('Degradando');
     });
 });
 
@@ -425,7 +425,7 @@ describe('agent pipeline: economics -> pre-submit -> budget chain', () => {
         // max(62, 28) = 62: 50-74% = moderate
         expect(budget.zone).toBe('moderate');
         expect(budget.sessionMinutesUntilReset).toBeGreaterThan(0);
-        expect(budget.statusLabel).toContain('62% used');
+        expect(budget.statusLabel).toContain('62% usado');
     });
 });
 

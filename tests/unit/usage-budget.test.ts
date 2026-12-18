@@ -172,7 +172,7 @@ describe('computeUsageBudget -- weeklyResetLabel', () => {
         const result = computeSession(makeLimits(11, 21), NOW);
         // The label should contain "Wed" (the day) and time info.
         // Intl formatting varies by locale, so we test the pattern not the exact string.
-        expect(result.weeklyResetLabel).toMatch(/Wed/i);
+        expect(result.weeklyResetLabel).toMatch(/qua/i);
     });
 
     it('produces a non-empty string', () => {
@@ -191,7 +191,7 @@ describe('computeUsageBudget -- statusLabel', () => {
 
     it('contains reset countdown for comfortable zone', () => {
         const result = computeSession(makeLimits(20, 0, 53), NOW);
-        expect(result.statusLabel).toContain('resets in');
+        expect(result.statusLabel).toContain('reinicia em');
         expect(result.statusLabel).toContain('53 min');
     });
 
@@ -202,7 +202,7 @@ describe('computeUsageBudget -- statusLabel', () => {
 
     it('uses urgency language for critical zone', () => {
         const result = computeSession(makeLimits(94, 0, 5), NOW);
-        expect(result.statusLabel).toContain('exhausted');
+        expect(result.statusLabel).toContain('esgotada');
     });
 
     it('formats hours correctly in countdown', () => {
@@ -262,21 +262,21 @@ describe('computeUsageBudget -- credit variant', () => {
         // Intl-formatted USD on en-US: "$304.91 of $500.00 spent"
         expect(result.statusLabel).toContain('304.91');
         expect(result.statusLabel).toContain('500.00');
-        expect(result.statusLabel).toContain('spent');
+        expect(result.statusLabel).toContain('gastos');
     });
 
     it('renders a reset label of "Resets {Mon DD}" using next-month rollover', () => {
         // NOW is 2026-04-07 → next month resets on May 1.
         const result = computeCredit(makeCreditLimits(), NOW);
-        expect(result.resetLabel.startsWith('Resets ')).toBe(true);
-        expect(result.resetLabel).toMatch(/May/);
+        expect(result.resetLabel.startsWith('Reinicia em ')).toBe(true);
+        expect(result.resetLabel).toMatch(/mai/i);
         expect(result.resetLabel).toMatch(/\b1\b/);
     });
 
     it('rolls over from December to the following January', () => {
         const dec = new Date('2026-12-15T00:00:00.000Z').getTime();
         const result = computeCredit(makeCreditLimits(), dec);
-        expect(result.resetLabel).toMatch(/Jan/);
+        expect(result.resetLabel).toMatch(/jan/i);
         expect(result.resetLabel).toMatch(/\b1\b/);
     });
 

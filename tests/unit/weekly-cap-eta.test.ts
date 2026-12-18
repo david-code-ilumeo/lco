@@ -229,7 +229,7 @@ describe('formatEtaLabel', () => {
 
     it('contains a weekday abbreviation', () => {
         const ts = BASE + 6 * HOUR_MS;
-        const expectedWeekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(new Date(ts));
+        const expectedWeekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(new Date(ts));
         expect(formatEtaLabel(ts)).toContain(expectedWeekday);
     });
 });

@@ -132,7 +132,7 @@ describe('analyzePrompt: model_suggestion', () => {
         const s = signals.find(x => x.type === 'model_suggestion');
         expect(s).toBeDefined();
         expect(s!.message).toContain('Haiku');
-        expect(s!.message).toContain('cost');
+        expect(s!.message).toContain('custo');
     });
 });
 
@@ -309,7 +309,7 @@ describe('model_suggestion with delta data', () => {
         const signals = analyzePrompt(shortPrompt, 'claude-opus-4-6', 1);
         const ms = signals.find(x => x.type === 'model_suggestion');
         expect(ms).toBeDefined();
-        expect(ms!.message).toContain('5x lower cost');
+        expect(ms!.message).toContain('5x menor');
     });
 
     it('falls back to generic message when currentDelta is null', () => {
@@ -319,7 +319,7 @@ describe('model_suggestion with delta data', () => {
         });
         const ms = signals.find(x => x.type === 'model_suggestion');
         expect(ms).toBeDefined();
-        expect(ms!.message).toContain('5x lower cost');
+        expect(ms!.message).toContain('5x menor');
     });
 
     it('falls back to generic message when haikuMedianDelta is null', () => {
@@ -329,7 +329,7 @@ describe('model_suggestion with delta data', () => {
         });
         const ms = signals.find(x => x.type === 'model_suggestion');
         expect(ms).toBeDefined();
-        expect(ms!.message).toContain('5x lower cost');
+        expect(ms!.message).toContain('5x menor');
     });
 
     it('fires for Sonnet when delta data is available', () => {

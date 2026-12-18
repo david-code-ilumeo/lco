@@ -43,6 +43,8 @@ export const ClaudeAdapter: ProviderAdapter = {
         body: {
             model: 'model',
             prompt: 'prompt',
+            attachments: 'attachments',
+            attachmentContent: 'extracted_content',
         },
     },
 };

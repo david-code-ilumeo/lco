@@ -73,6 +73,22 @@ export interface WindowLedgerEntry {
     initialUtilization: number;
     /** Most recent utilization % observed in this cycle. */
     latestUtilization: number;
+    /** Utilization % at the start of the current uninterrupted monitored segment. */
+    segmentAnchorUtilization?: number;
+    /** Utilization % observed right after the last monitored turn in this cycle. */
+    lastAfterUtilization?: number;
+    /** Cumulative utilization % increase caused exclusively by monitored turns. */
+    monitoredDeltaPct?: number;
+    /** Cumulative utilization % jump detected outside this extension (e.g. Claude Code / mobile). */
+    externalDeltaPct?: number;
+    /** Tokens accumulated in the active sub-1% segment before the next confirmed % tick. */
+    pendingTokens?: number;
+    /** API-equivalent USD accumulated in the active sub-1% segment before the next confirmed % tick. */
+    pendingCostUsd?: number;
+    /** Tokens whose % movement has been confirmed against monitoredDeltaPct. */
+    confirmedTokens?: number;
+    /** API-equivalent USD whose % movement has been confirmed against monitoredDeltaPct. */
+    confirmedCostUsd?: number;
     totalInputTokens: number;
     totalOutputTokens: number;
     totalThinkingTokens: number;
@@ -151,6 +167,9 @@ export interface ConversationRecord {
     turnCount: number;
     totalInputTokens: number;
     totalOutputTokens: number;
+    totalThinkingTokens?: number;
+    totalCacheCreationTokens?: number;
+    totalCacheReadTokens?: number;
     peakContextPct: number;
     lastContextPct: number;
     model: string;
@@ -464,12 +483,19 @@ export async function recordTurn(
             dna.hints = [topicHint, ...dna.hints].slice(0, MAX_DNA_HINTS);
         }
 
+        const prevThinking = existing.totalThinkingTokens ?? existing.turns.reduce((s, t) => s + (t.thinkingTokens ?? 0), 0);
+        const prevCacheCreation = existing.totalCacheCreationTokens ?? existing.turns.reduce((s, t) => s + (t.cacheCreationInputTokens ?? 0), 0);
+        const prevCacheRead = existing.totalCacheReadTokens ?? existing.turns.reduce((s, t) => s + (t.cacheReadInputTokens ?? 0), 0);
+
         const updated: ConversationRecord = {
             ...existing,
             lastActiveAt: now,
             turnCount: newTurnNumber,
             totalInputTokens: existing.totalInputTokens + turn.inputTokens,
             totalOutputTokens: existing.totalOutputTokens + turn.outputTokens,
+            totalThinkingTokens: prevThinking + (turn.thinkingTokens ?? 0),
+            totalCacheCreationTokens: prevCacheCreation + (turn.cacheCreationInputTokens ?? 0),
+            totalCacheReadTokens: prevCacheRead + (turn.cacheReadInputTokens ?? 0),
             peakContextPct: Math.max(existing.peakContextPct, turn.contextPct),
             lastContextPct: turn.contextPct,
             model: turn.model,
@@ -499,6 +525,9 @@ export async function recordTurn(
         turnCount: 1,
         totalInputTokens: turn.inputTokens,
         totalOutputTokens: turn.outputTokens,
+        totalThinkingTokens: turn.thinkingTokens ?? 0,
+        totalCacheCreationTokens: turn.cacheCreationInputTokens ?? 0,
+        totalCacheReadTokens: turn.cacheReadInputTokens ?? 0,
         peakContextPct: turn.contextPct,
         lastContextPct: turn.contextPct,
         model: turn.model,
@@ -746,7 +775,11 @@ export async function computeWeeklySummary(accountId: string, weekId: string): P
 
         conversationCount += summary.conversationCount;
         totalTurns += summary.totalTurns;
-        const dayTokens = summary.totalInputTokens + summary.totalOutputTokens;
+        const dayTokens =
+            summary.totalInputTokens +
+            summary.totalOutputTokens +
+            (summary.totalCacheReadTokens ?? 0) +
+            (summary.totalCacheCreationTokens ?? 0);
         totalTokens += dayTokens;
         if (summary.estimatedCost !== null) totalCost = (totalCost ?? 0) + summary.estimatedCost;
         criticalConversations += summary.criticalConversations;
@@ -976,9 +1009,11 @@ export interface WindowLedgerTurnInput {
     cacheReadInputTokens?: number;
     costUsd: number | null;
     fiveHourResetsAt?: string | null;
+    fiveHourUtilizationBefore?: number | null;
     fiveHourUtilization?: number | null;
     fiveHourDelta?: number | null;
     sevenDayResetsAt?: string | null;
+    sevenDayUtilizationBefore?: number | null;
     sevenDayUtilization?: number | null;
     sevenDayDelta?: number | null;
     timestamp?: number;
@@ -997,6 +1032,7 @@ function updateSingleWindowEntry(
     current: WindowLedgerEntry | null,
     history: WindowLedgerEntry[],
     resetsAt: string,
+    utilizationBefore: number | null | undefined,
     utilization: number,
     delta: number | null | undefined,
     turn: WindowLedgerTurnInput,
@@ -1020,14 +1056,24 @@ function updateSingleWindowEntry(
 
     if (!entry) {
         // Estimate the utilization right before this turn so the first turn's delta counts.
-        const initialUtil =
-            typeof delta === 'number' && delta > 0
-                ? Math.max(0, utilization - delta)
-                : utilization;
+        const startUtil =
+            typeof utilizationBefore === 'number' && Number.isFinite(utilizationBefore) && utilizationBefore <= utilization
+                ? utilizationBefore
+                : typeof delta === 'number' && delta > 0
+                    ? Math.max(0, utilization - delta)
+                    : utilization;
         entry = {
             resetsAt,
-            initialUtilization: initialUtil,
-            latestUtilization: utilization,
+            initialUtilization: startUtil,
+            latestUtilization: startUtil,
+            segmentAnchorUtilization: startUtil,
+            lastAfterUtilization: startUtil,
+            monitoredDeltaPct: 0,
+            externalDeltaPct: 0,
+            pendingTokens: 0,
+            pendingCostUsd: 0,
+            confirmedTokens: 0,
+            confirmedCostUsd: 0,
             totalInputTokens: 0,
             totalOutputTokens: 0,
             totalThinkingTokens: 0,
@@ -1046,6 +1092,58 @@ function updateSingleWindowEntry(
     const cacheWrite = turn.cacheCreationInputTokens ?? 0;
     const cacheRead = turn.cacheReadInputTokens ?? 0;
     const cost = turn.costUsd ?? 0;
+    const turnTotalTokens = turn.inputTokens + turn.outputTokens + cacheWrite + cacheRead;
+
+    // Hydrate segment tracking fields for legacy stored entries that predate monitored segments.
+    const prevTotalTokens =
+        entry.totalInputTokens +
+        entry.totalOutputTokens +
+        entry.totalCacheCreationTokens +
+        entry.totalCacheReadTokens;
+    let segmentAnchor = entry.segmentAnchorUtilization ?? entry.latestUtilization;
+    const lastAfter = entry.lastAfterUtilization ?? entry.latestUtilization;
+    let monitoredDeltaPct = entry.monitoredDeltaPct ?? Math.max(0, entry.latestUtilization - entry.initialUtilization);
+    let externalDeltaPct = entry.externalDeltaPct ?? 0;
+    let pendingTokens = entry.pendingTokens ?? 0;
+    let pendingCostUsd = entry.pendingCostUsd ?? 0;
+    let confirmedTokens = entry.confirmedTokens ?? (entry.monitoredDeltaPct === undefined ? prevTotalTokens : 0);
+    let confirmedCostUsd = entry.confirmedCostUsd ?? (entry.monitoredDeltaPct === undefined ? entry.totalEstimatedCostUsd : 0);
+
+    // Detect external consumption (Claude Code, mobile, other tabs) or 7-day rolling decay
+    // between the previous monitored turn and the start of this turn.
+    const EPS = 1e-4;
+    if (typeof utilizationBefore === 'number' && Number.isFinite(utilizationBefore)) {
+        const gap = utilizationBefore - lastAfter;
+        if (gap > EPS) {
+            externalDeltaPct += gap;
+            segmentAnchor = utilizationBefore;
+            pendingTokens = 0;
+            pendingCostUsd = 0;
+        } else if (gap < -EPS) {
+            // Rolling window decayed (old usage expired) without changing resetsAt.
+            segmentAnchor = utilizationBefore;
+            pendingTokens = 0;
+            pendingCostUsd = 0;
+        }
+    }
+
+    pendingTokens += turnTotalTokens;
+    pendingCostUsd += cost;
+
+    const segDelta = utilization - segmentAnchor;
+    if (segDelta > EPS) {
+        monitoredDeltaPct += segDelta;
+        confirmedTokens += pendingTokens;
+        confirmedCostUsd += pendingCostUsd;
+        pendingTokens = 0;
+        pendingCostUsd = 0;
+        segmentAnchor = utilization;
+    } else if (segDelta < -EPS) {
+        // Rolling decay happened during this turn; re-anchor to avoid negative drift.
+        segmentAnchor = utilization;
+        pendingTokens = 0;
+        pendingCostUsd = 0;
+    }
 
     const existingModel = entry.byModel[turn.model] ?? {
         inputTokens: 0,
@@ -1061,6 +1159,14 @@ function updateSingleWindowEntry(
     const updatedEntry: WindowLedgerEntry = {
         ...entry,
         latestUtilization: Math.max(entry.latestUtilization, utilization),
+        segmentAnchorUtilization: segmentAnchor,
+        lastAfterUtilization: utilization,
+        monitoredDeltaPct,
+        externalDeltaPct,
+        pendingTokens,
+        pendingCostUsd,
+        confirmedTokens,
+        confirmedCostUsd,
         totalInputTokens: entry.totalInputTokens + turn.inputTokens,
         totalOutputTokens: entry.totalOutputTokens + turn.outputTokens,
         totalThinkingTokens: entry.totalThinkingTokens + thinking,
@@ -1122,6 +1228,7 @@ export async function recordWindowLedgerTurn(
             ledger.fiveHour,
             ledger.fiveHourHistory,
             turn.fiveHourResetsAt,
+            turn.fiveHourUtilizationBefore,
             turn.fiveHourUtilization,
             turn.fiveHourDelta,
             turn,
@@ -1142,6 +1249,7 @@ export async function recordWindowLedgerTurn(
             ledger.sevenDay,
             ledger.sevenDayHistory,
             turn.sevenDayResetsAt,
+            turn.sevenDayUtilizationBefore,
             turn.sevenDayUtilization,
             turn.sevenDayDelta,
             turn,

@@ -123,7 +123,7 @@ describe('burn_rate signal', () => {
         const burn = signals.find(s => s.type === 'burn_rate');
         expect(burn).toBeDefined();
         expect(burn!.message).toContain('2');
-        expect(burn!.message).toContain('session limit');
+        expect(burn!.message).toContain('limite da sessão');
     });
 
     it('uses median, not mean, of recentDeltas', () => {
@@ -148,7 +148,7 @@ describe('burn_rate signal', () => {
         const burn = signals.find(s => s.type === 'burn_rate');
         expect(burn).toBeDefined();
         // floor(8/10) = 0 -> critical with 0 messages
-        expect(burn!.message).toMatch(/~0 messages/);
+        expect(burn!.message).toMatch(/~0 mensagens/);
     });
 });
 
@@ -267,7 +267,7 @@ describe('cost_trajectory signal', () => {
         expect(traj).toBeDefined();
         expect(traj!.message).toContain('5.2%');
         expect(traj!.message).toContain('1.8%');
-        expect(traj!.message).toContain('Starting fresh');
+        expect(traj!.message).toContain('Iniciar um novo chat');
     });
 
     it('does not fire when firstTurnDelta is zero', () => {

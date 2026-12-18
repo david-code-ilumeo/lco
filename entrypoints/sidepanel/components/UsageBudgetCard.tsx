@@ -341,7 +341,9 @@ function CycleHistorySection({ ledger }: { ledger: WindowTokenLedger }) {
                 <div className="lco-dash-cycle-title">{label}</div>
                 {items.map(({ entry, active }) => {
                     const tokens = cycleTokens(entry);
-                    const deltaPct = Math.max(0, entry.latestUtilization - entry.initialUtilization);
+                    const deltaPct = typeof entry.monitoredDeltaPct === 'number'
+                        ? Math.max(0, entry.monitoredDeltaPct)
+                        : Math.max(0, entry.latestUtilization - entry.initialUtilization);
                     const per1Pct = deltaPct >= 1 ? Math.round(tokens / deltaPct) : null;
                     const modelKeys = Object.keys(entry.byModel);
                     return (
@@ -386,11 +388,30 @@ function CapBreakdownBlock({ title, est }: { title: string; est: WindowCapEstima
                     <span>Eq. API ≈ {formatCost(est.estimatedCapUsd)}</span>
                 )}
             </div>
+            {est.estimatedRemainingInputEqTokens !== null && est.estimatedRemainingOutputEqTokens !== null && (
+                <div className="lco-dash-cap-sub">
+                    Restante s/ cache: ~{formatTokens(est.estimatedRemainingInputEqTokens)} ent · ~{formatTokens(est.estimatedRemainingOutputEqTokens)} saí
+                </div>
+            )}
+            {est.modelRemainingEstimates.length > 0 && (
+                <div className="lco-dash-cap-sub">
+                    {est.modelRemainingEstimates
+                        .map((m) => `${m.label} ~${formatTokens(m.inputEqTokens)}`)
+                        .join(' · ')}{' '}
+                    (ent. pura)
+                </div>
+            )}
             <div className="lco-dash-cap-sub">
                 Ent {formatTokens(est.measuredInputTokens)} · Saí {formatTokens(est.measuredOutputTokens)}
                 {est.measuredThinkingTokens > 0 && ` · Rac ${formatTokens(est.measuredThinkingTokens)}`}
                 {est.measuredCacheReadTokens > 0 && ` · CacheL ${formatTokens(est.measuredCacheReadTokens)}`}
+                {est.measuredCacheCreationTokens > 0 && ` · CacheE ${formatTokens(est.measuredCacheCreationTokens)}`}
             </div>
+            {est.externalDeltaPct >= 0.5 && (
+                <div className="lco-dash-cap-sub">
+                    +{est.externalDeltaPct.toFixed(1)}% fora desta extensão (ignorado na calibração)
+                </div>
+            )}
         </div>
     );
 }

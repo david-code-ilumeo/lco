@@ -17,7 +17,10 @@ export function isValidBridgeSchema(data: any): boolean {
     } else if (data.type === 'ORGANIZATION_DETECTED') {
         if (typeof data.organizationId !== 'string' || data.organizationId.length === 0) return false;
     } else if (data.type === 'MESSAGE_LIMIT_UPDATE') {
-        if (typeof data.messageLimitUtilization !== 'number') return false;
+        const hasUtil = typeof data.messageLimitUtilization === 'number';
+        const hasSevenDay = typeof data.sevenDayUtilization === 'number';
+        if (!hasUtil && !hasSevenDay) return false;
+        if (data.messageLimitUtilization !== undefined && typeof data.messageLimitUtilization !== 'number') return false;
         if (data.fiveHourUtilization !== undefined && typeof data.fiveHourUtilization !== 'number') return false;
         if (data.fiveHourResetsAt !== undefined && typeof data.fiveHourResetsAt !== 'string') return false;
         if (data.sevenDayUtilization !== undefined && typeof data.sevenDayUtilization !== 'number') return false;
@@ -35,11 +38,12 @@ export function isValidBridgeSchema(data: any): boolean {
         if (data.conversationId !== undefined && typeof data.conversationId !== 'string') return false;
         if (data.thinkingTokens !== undefined && (typeof data.thinkingTokens !== 'number' || !Number.isFinite(data.thinkingTokens) || data.thinkingTokens < 0)) return false;
         if (data.toolTokens !== undefined && (typeof data.toolTokens !== 'number' || !Number.isFinite(data.toolTokens) || data.toolTokens < 0)) return false;
+        if (data.toolResultTokens !== undefined && (typeof data.toolResultTokens !== 'number' || !Number.isFinite(data.toolResultTokens) || data.toolResultTokens < 0)) return false;
         if (data.cacheCreationInputTokens !== undefined && (typeof data.cacheCreationInputTokens !== 'number' || !Number.isFinite(data.cacheCreationInputTokens) || data.cacheCreationInputTokens < 0)) return false;
         if (data.cacheReadInputTokens !== undefined && (typeof data.cacheReadInputTokens !== 'number' || !Number.isFinite(data.cacheReadInputTokens) || data.cacheReadInputTokens < 0)) return false;
+        if (data.hasExactInputTokens !== undefined && typeof data.hasExactInputTokens !== 'boolean') return false;
 
         if (data.type === 'STREAM_COMPLETE') {
-            if (data.hasExactInputTokens !== undefined && typeof data.hasExactInputTokens !== 'boolean') return false;
             if (data.hasExactOutputTokens !== undefined && typeof data.hasExactOutputTokens !== 'boolean') return false;
             if (data.promptLength !== undefined && typeof data.promptLength !== 'number') return false;
             if (data.hasCodeBlock !== undefined && typeof data.hasCodeBlock !== 'boolean') return false;

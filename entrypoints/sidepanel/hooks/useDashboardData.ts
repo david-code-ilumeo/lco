@@ -188,6 +188,8 @@ export function useDashboardData(): DashboardData {
     const tabIdRef = useRef<number | null>(null);
     // Track current organization ID for account-scoped queries.
     const orgIdRef = useRef<string>('');
+    // Track active conversation model so window capacity normalizes to the user's current model.
+    const activeModelRef = useRef<string | undefined>(undefined);
     // Ref mirror of isClaudeTab so event listeners (closures) can read the current
     // value without capturing a stale boolean from the render cycle.
     const isClaudeTabRef = useRef(false);
@@ -286,6 +288,7 @@ export function useDashboardData(): DashboardData {
                         limits.fiveHour.utilization,
                         limits.sevenDay.utilization,
                         deltas,
+                        activeModelRef.current,
                     ),
                 );
             } else {
@@ -412,6 +415,7 @@ export function useDashboardData(): DashboardData {
 
             const conv = await getConversation(orgId, convId);
             if (requestId !== activeConvRequestIdRef.current) return;
+            activeModelRef.current = conv?.model || undefined;
             setActiveConv(conv);
 
             if (conv) {
@@ -765,13 +769,13 @@ export function useDashboardData(): DashboardData {
         if (!activeConv) {
             return {
                 id: 'live',
-                organizationId: orgIdRef.current,
-                platform: 'claude',
                 model: liveStream.model,
                 startedAt: Date.now(),
                 lastActiveAt: Date.now(),
                 totalInputTokens: liveStream.inputTokens,
                 totalOutputTokens: liveStream.outputTokens,
+                totalCacheCreationTokens: liveStream.cacheCreationInputTokens,
+                totalCacheReadTokens: liveStream.cacheReadInputTokens,
                 turnCount: 1,
                 lastContextPct: 0,
                 peakContextPct: 0,
@@ -782,11 +786,15 @@ export function useDashboardData(): DashboardData {
                 _v: 1,
             };
         }
+        const baseCacheRead = activeConv.totalCacheReadTokens ?? activeConv.turns.reduce((s, t) => s + (t.cacheReadInputTokens ?? 0), 0);
+        const baseCacheWrite = activeConv.totalCacheCreationTokens ?? activeConv.turns.reduce((s, t) => s + (t.cacheCreationInputTokens ?? 0), 0);
         return {
             ...activeConv,
             model: liveStream.model || activeConv.model,
             totalInputTokens: activeConv.totalInputTokens + liveStream.inputTokens,
             totalOutputTokens: activeConv.totalOutputTokens + liveStream.outputTokens,
+            totalCacheReadTokens: baseCacheRead + liveStream.cacheReadInputTokens,
+            totalCacheCreationTokens: baseCacheWrite + liveStream.cacheCreationInputTokens,
             estimatedCost: (activeConv.estimatedCost ?? 0) + liveCost,
         };
     }, [activeConv, liveStream, liveCost]);

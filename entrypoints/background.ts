@@ -381,9 +381,11 @@ export default defineBackground({
                   cacheReadInputTokens: message.cacheReadInputTokens,
                   costUsd: message.cost,
                   fiveHourResetsAt: message.fiveHourResetsAt,
+                  fiveHourUtilizationBefore: message.fiveHourUtilizationBefore,
                   fiveHourUtilization: message.fiveHourUtilization,
                   fiveHourDelta: message.deltaUtilization,
                   sevenDayResetsAt: message.sevenDayResetsAt,
+                  sevenDayUtilizationBefore: message.sevenDayUtilizationBefore,
                   sevenDayUtilization: message.sevenDayUtilization,
                   sevenDayDelta: message.deltaWeeklyUtilization ?? null,
                 });

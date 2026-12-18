@@ -223,7 +223,7 @@ describe('getRotZone: zone classification', () => {
 describe('getRotCoaching: copy generation', () => {
     it('returns "fresh and responsive" copy for very low context', () => {
         const msg = getRotCoaching('claude-sonnet-4-6', 5, false);
-        expect(msg).toMatch(/fresh and responsive/i);
+        expect(msg).toMatch(/recente e responsiva/i);
     });
 
     it('mentions the model label and window in the healthy zone above 30%', () => {
@@ -261,25 +261,25 @@ describe('getRotCoaching: copy generation', () => {
 
     it('uses compaction-aware copy for 1M models in approaching zone', () => {
         const msg = getRotCoaching('claude-sonnet-4-6', 65, false);
-        expect(msg).toMatch(/compaction/i);
+        expect(msg).toMatch(/compactação/i);
     });
 
     it('uses harder copy for non-compaction models in approaching zone', () => {
         const msg = getRotCoaching('claude-sonnet-4-5', 55, false);
-        expect(msg).toMatch(/start a new chat now/i);
-        expect(msg).not.toMatch(/compaction/i);
+        expect(msg).toMatch(/inicie um novo chat agora/i);
+        expect(msg).not.toMatch(/compactação/i);
     });
 
     it('mentions Projects in the in-rot zone for non-compaction models', () => {
         const msg = getRotCoaching('claude-sonnet-4-5', 80, false);
-        expect(msg).toMatch(/Projects/);
-        expect(msg).toMatch(/start a new chat/i);
+        expect(msg).toMatch(/Projetos/);
+        expect(msg).toMatch(/inicie um novo chat/i);
     });
 
     it('uses a softer in-rot message for compaction-aware models', () => {
         const msg = getRotCoaching('claude-opus-4-7', 90, false);
-        expect(msg).toMatch(/compaction/i);
-        expect(msg).toMatch(/fine details/i);
+        expect(msg).toMatch(/compactação/i);
+        expect(msg).toMatch(/detalhes anteriores/i);
     });
 
     it('never includes a `/compact` instruction in any copy', () => {

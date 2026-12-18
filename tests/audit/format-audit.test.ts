@@ -116,37 +116,37 @@ describe('formatModel', () => {
 describe('formatRelativeTime', () => {
     const now = 1712000000000; // fixed reference
 
-    test('within 60 seconds = "just now"', () => {
-        expect(formatRelativeTime(now - 30000, now)).toBe('just now');
+    test('within 60 seconds = "agora"', () => {
+        expect(formatRelativeTime(now - 30000, now)).toBe('agora');
     });
 
-    test('at exactly 60 seconds = "1m ago"', () => {
-        expect(formatRelativeTime(now - 60000, now)).toBe('1m ago');
+    test('at exactly 60 seconds = "há 1m"', () => {
+        expect(formatRelativeTime(now - 60000, now)).toBe('há 1m');
     });
 
     test('minutes range', () => {
-        expect(formatRelativeTime(now - 5 * 60000, now)).toBe('5m ago');
-        expect(formatRelativeTime(now - 59 * 60000, now)).toBe('59m ago');
+        expect(formatRelativeTime(now - 5 * 60000, now)).toBe('há 5m');
+        expect(formatRelativeTime(now - 59 * 60000, now)).toBe('há 59m');
     });
 
     test('hours range', () => {
-        expect(formatRelativeTime(now - 2 * 3600000, now)).toBe('2h ago');
-        expect(formatRelativeTime(now - 23 * 3600000, now)).toBe('23h ago');
+        expect(formatRelativeTime(now - 2 * 3600000, now)).toBe('há 2h');
+        expect(formatRelativeTime(now - 23 * 3600000, now)).toBe('há 23h');
     });
 
     test('yesterday', () => {
-        expect(formatRelativeTime(now - 25 * 3600000, now)).toBe('yesterday');
-        expect(formatRelativeTime(now - 47 * 3600000, now)).toBe('yesterday');
+        expect(formatRelativeTime(now - 25 * 3600000, now)).toBe('ontem');
+        expect(formatRelativeTime(now - 47 * 3600000, now)).toBe('ontem');
     });
 
     test('older than 48h shows date', () => {
         const ts = now - 49 * 3600000;
         const result = formatRelativeTime(ts, now);
-        // Should match "Mon D" format
-        expect(result).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
+        // Should match pt-BR "D de mes" format
+        expect(result).toMatch(/^\d{1,2} de [a-zç]{3}$/i);
     });
 
-    test('future timestamp returns "just now"', () => {
-        expect(formatRelativeTime(now + 10000, now)).toBe('just now');
+    test('future timestamp returns "agora"', () => {
+        expect(formatRelativeTime(now + 10000, now)).toBe('agora');
     });
 });

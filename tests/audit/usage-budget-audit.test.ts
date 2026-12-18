@@ -93,13 +93,13 @@ describe('computeUsageBudget', () => {
 
     test('status label for comfortable zone', () => {
         const result = computeSession(makeLimits({ sessionUtil: 11 }), now);
-        expect(result.statusLabel).toMatch(/11% used/);
-        expect(result.statusLabel).toMatch(/resets in/);
+        expect(result.statusLabel).toMatch(/11% usado/);
+        expect(result.statusLabel).toMatch(/reinicia em/);
     });
 
     test('status label for critical zone', () => {
         const result = computeSession(makeLimits({ sessionUtil: 94, weeklyUtil: 94 }), now);
-        expect(result.statusLabel).toMatch(/94% used/);
-        expect(result.statusLabel).toMatch(/nearly exhausted/);
+        expect(result.statusLabel).toMatch(/94% usado/);
+        expect(result.statusLabel).toMatch(/quase esgotada/);
     });
 });

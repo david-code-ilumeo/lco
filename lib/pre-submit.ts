@@ -215,6 +215,26 @@ export function computePreSubmitEstimate(input: PreSubmitInput): PreSubmitEstima
     const estimatedTokens = textTokens + attachmentTokensLow;
     const estimatedTokensHigh = textTokens + attachmentTokensHigh;
 
+function lookupModelRate(rates: Record<string, number>, model: string): number | undefined {
+    if (rates[model] !== undefined) return rates[model];
+    const lower = model.toLowerCase();
+    for (const [k, v] of Object.entries(rates)) {
+        const kLower = k.toLowerCase();
+        if (kLower === lower) return v;
+    }
+    // Prefix match in either direction for dated snapshots (e.g. claude-sonnet-4-6-20250514 <-> claude-sonnet-4-6).
+    let bestLen = 0;
+    let bestVal: number | undefined;
+    for (const [k, v] of Object.entries(rates)) {
+        const kLower = k.toLowerCase();
+        if ((lower.startsWith(`${kLower}-`) || kLower.startsWith(`${lower}-`)) && kLower.length > bestLen) {
+            bestLen = kLower.length;
+            bestVal = v;
+        }
+    }
+    return bestVal;
+}
+
     // Session % prediction: use real historical data, not a guessed multiplier.
     // medianPctPerInputToken is derived from actual delta records and implicitly
     // accounts for the typical response size. Both bounds use the same rate;
@@ -222,7 +242,7 @@ export function computePreSubmitEstimate(input: PreSubmitInput): PreSubmitEstima
     let estimatedSessionPct: number | null = null;
     let estimatedSessionPctHigh: number | null = null;
     if (pctPerInputToken !== null) {
-        const rate = pctPerInputToken[model];
+        const rate = lookupModelRate(pctPerInputToken, model);
         if (rate !== undefined && rate > 0) {
             estimatedSessionPct = estimatedTokens * rate;
             estimatedSessionPctHigh = estimatedTokensHigh * rate;

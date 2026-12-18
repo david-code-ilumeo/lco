@@ -78,7 +78,7 @@ describe('critical health', () => {
         // Sonnet 4.5 approaching at 60% + 25 turns -> rule 2 promotes to critical.
         const h = computeHealthScore(input({ contextPct: 60, turnCount: TURN_DEGRADING_CEIL + 5 }));
         expect(h.level).toBe('critical');
-        expect(h.coaching).toMatch(/turns deep/);
+        expect(h.coaching).toMatch(/turnos no/);
     });
 });
 
@@ -105,7 +105,7 @@ describe('degrading health', () => {
             growthRate: FAST_GROWTH_PCT + 1,
         }));
         expect(h.level).toBe('degrading');
-        expect(h.coaching).toMatch(/messages? until/);
+        expect(h.coaching).toMatch(/mensage(m|ns) até/);
     });
 
     it('does not trigger growth-rate degrading when context <= 30%', () => {
@@ -135,7 +135,7 @@ describe('degrading health', () => {
             growthRate: 8.1,
         }));
         expect(h.level).toBe('degrading');
-        expect(h.coaching).toMatch(/1 message until/);
+        expect(h.coaching).toMatch(/1 mensagem até/);
     });
 });
 
@@ -145,7 +145,7 @@ describe('healthy', () => {
     it('returns healthy for fresh conversation', () => {
         const h = computeHealthScore(input({ contextPct: 5, turnCount: 2 }));
         expect(h.level).toBe('healthy');
-        expect(h.label).toBe('Healthy');
+        expect(h.label).toBe('Saudável');
     });
 
     it('returns healthy below the per-model warn threshold with few turns', () => {
@@ -156,7 +156,7 @@ describe('healthy', () => {
 
     it('shows "fresh and responsive" for low context', () => {
         const h = computeHealthScore(input({ contextPct: 10 }));
-        expect(h.coaching).toMatch(/fresh and responsive/i);
+        expect(h.coaching).toMatch(/recente e responsiva/i);
     });
 
     it('shows context percentage and model label for moderate usage', () => {
@@ -184,7 +184,7 @@ describe('fresh-session guard (GET-36)', () => {
             isDetailHeavy: false,
         });
         expect(h.level).toBe('healthy');
-        expect(h.label).toBe('Healthy');
+        expect(h.label).toBe('Saudável');
     });
 
     it('returns Healthy at the upper boundary (turnCount=2, contextPct=29.9)', () => {
@@ -320,7 +320,7 @@ describe('fresh-session guard (GET-36)', () => {
         }));
         expect(h.level).toBe('healthy');
         expect(h.coaching.length).toBeGreaterThan(0);
-        expect(h.coaching).toMatch(/fresh/i);
+        expect(h.coaching).toMatch(/recente/i);
     });
 });
 
@@ -366,17 +366,17 @@ describe('coaching copy: model-aware and evidence-grounded', () => {
 
     it('mentions compaction for Sonnet 4.6 (compaction-aware)', () => {
         const h = computeHealthScore(input({ model: SONNET_46, contextPct: 65 }));
-        expect(h.coaching).toMatch(/compaction/i);
+        expect(h.coaching).toMatch(/compactação/i);
     });
 
     it('does not mention compaction for Sonnet 4.5 (no compaction)', () => {
         const h = computeHealthScore(input({ model: SONNET_45, contextPct: 55 }));
-        expect(h.coaching).not.toMatch(/compaction/i);
+        expect(h.coaching).not.toMatch(/compactação/i);
     });
 
     it('mentions Projects in critical zone for Sonnet 4.5', () => {
         const h = computeHealthScore(input({ model: SONNET_45, contextPct: 80 }));
-        expect(h.coaching).toMatch(/Projects/);
+        expect(h.coaching).toMatch(/Projetos/);
     });
 
     it('never includes a /compact instruction', () => {

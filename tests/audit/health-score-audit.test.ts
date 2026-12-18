@@ -109,7 +109,7 @@ describe('approaching + deep turns escalates to critical', () => {
     test('Sonnet 4.5 at 60% (approaching) with > 20 turns = critical', () => {
         const h = computeHealthScore(input({ contextPct: 60, turnCount: TURN_DEGRADING_CEIL + 2 }));
         expect(h.level).toBe('critical');
-        expect(h.coaching).toMatch(/turns deep/);
+        expect(h.coaching).toMatch(/turnos no/);
     });
 
     test('Sonnet 4.5 at 60% (approaching) with 20 turns = degrading (boundary)', () => {
@@ -137,7 +137,7 @@ describe('fast growth secondary', () => {
     test('remaining-messages calculation lands in coaching', () => {
         // Sonnet 4.5 warn=50, ctx=40, growth=10 -> headroom 10, ~1 message.
         const result = computeHealthScore(input({ contextPct: 40, turnCount: 2, growthRate: 10 }));
-        expect(result.coaching).toMatch(/messages? until/);
+        expect(result.coaching).toMatch(/mensage(m|ns) até/);
     });
 });
 
@@ -159,7 +159,7 @@ describe('healthy default', () => {
     test('fresh conversation = healthy with fresh-and-responsive copy', () => {
         const h = computeHealthScore(input({ contextPct: 0, turnCount: 0 }));
         expect(h.level).toBe('healthy');
-        expect(h.coaching).toMatch(/fresh/i);
+        expect(h.coaching).toMatch(/recente/i);
     });
 
     test('moderate context (35%) below warn shows percentage in coaching', () => {

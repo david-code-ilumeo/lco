@@ -69,21 +69,21 @@ beforeEach(() => {
 });
 
 describe('overlay "this reply" delta label', () => {
-    it('says "% of session" when the budget is the session variant', () => {
+    it('says "% da sessão" when the budget is the session variant', () => {
         const { overlay, shadow } = mountOverlay();
         overlay.render(stateWithDelta(sessionBudget, 1.7));
         const text = getThisReplyText(shadow);
-        expect(text).toContain('1.7% of session');
-        expect(text).not.toContain('monthly');
+        expect(text).toContain('1.7% da sessão');
+        expect(text).not.toContain('do mês');
     });
 
-    it('says "% of monthly" when the budget is the credit variant', () => {
+    it('says "% do mês" when the budget is the credit variant', () => {
         // Locks in the Option B contract: Enterprise users see the right unit.
         const { overlay, shadow } = mountOverlay();
         overlay.render(stateWithDelta(creditBudget, 0.4));
         const text = getThisReplyText(shadow);
-        expect(text).toContain('0.4% of monthly');
-        expect(text).not.toContain('session');
+        expect(text).toContain('0.4% do mês');
+        expect(text).not.toContain('da sessão');
     });
 
     it('falls back to token/cost text when no delta has resolved yet', () => {
@@ -96,9 +96,9 @@ describe('overlay "this reply" delta label', () => {
             // lastDeltaUtilization stays null — first turn, no before-snapshot.
         });
         const text = getThisReplyText(shadow);
-        expect(text).toContain('1,200 in');
-        expect(text).toContain('350 out');
-        expect(text).not.toContain('monthly');
-        expect(text).not.toContain('session');
+        expect(text).toContain('1.200 ent');
+        expect(text).toContain('350 saí');
+        expect(text).not.toContain('do mês');
+        expect(text).not.toContain('da sessão');
     });
 });

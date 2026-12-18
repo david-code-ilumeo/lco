@@ -533,7 +533,8 @@ export function createOverlay(): OverlayHandle {
         }
 
         if (elCurrentRequest && state.lastRequest) {
-            const { inputTokens, outputTokens, cost } = state.lastRequest;
+            const { inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, cost } = state.lastRequest;
+            const cacheTotal = (cacheCreationInputTokens ?? 0) + (cacheReadInputTokens ?? 0);
             // Lead with exact tier-appropriate utilization when available
             // (Anthropic endpoint, not estimated). The label tracks the budget
             // variant so an Enterprise user sees "% of monthly" instead of the
@@ -544,6 +545,9 @@ export function createOverlay(): OverlayHandle {
                 const window = state.usageBudget?.kind === 'credit' ? 'do mês' : 'da sessão';
                 elCurrentRequest.textContent =
                     `${state.lastDeltaUtilization.toFixed(1)}% ${window} · ${fmtCost(cost)}`;
+            } else if (cacheTotal > 0) {
+                elCurrentRequest.textContent =
+                    `~${fmt(inputTokens)} ent · ~${fmtTokensCompact(cacheTotal)} cache · ~${fmt(outputTokens)} saí · ${fmtCost(cost)}`;
             } else {
                 elCurrentRequest.textContent =
                     `~${fmt(inputTokens)} ent · ~${fmt(outputTokens)} saí · ${fmtCost(cost)}`;

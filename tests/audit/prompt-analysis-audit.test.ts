@@ -52,7 +52,7 @@ describe('analyzePrompt: model_suggestion', () => {
         );
         const ms = signals.filter(s => s.type === 'model_suggestion');
         expect(ms).toHaveLength(1);
-        expect(ms[0].message).toMatch(/5x lower cost/);
+        expect(ms[0].message).toMatch(/5x menor/);
     });
 
     test('does not fire for Opus with code block', () => {
@@ -207,7 +207,7 @@ describe('analyzePrompt: follow_up_chain', () => {
             5,
         );
         const fc = signals.find(s => s.type === 'follow_up_chain');
-        expect(fc!.message).toMatch(/5 short follow-ups/);
+        expect(fc!.message).toMatch(/5 mensagens curtas seguidas/);
     });
 });
 

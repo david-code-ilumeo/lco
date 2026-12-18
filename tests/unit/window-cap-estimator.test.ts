@@ -187,4 +187,142 @@ describe('WindowTokenLedger + estimateWindowTokenCapacity', () => {
         expect(json.turns[0].fiveHourPctAfter).toBe(7);
         expect(json.windows).toBeDefined();
     });
+
+    it('accumulates sub-1% turns until utilization ticks so quantization does not skew calibration', async () => {
+        // 4 identical turns of 4k tokens ($0.02 each); /usage stays at 10% for 3 turns then ticks to 11%.
+        for (let i = 0; i < 4; i++) {
+            const after = i === 3 ? 11 : 10;
+            await recordWindowLedgerTurn(ORG, {
+                model: 'claude-sonnet-4-6',
+                inputTokens: 3_000,
+                outputTokens: 1_000,
+                costUsd: 0.024,
+                fiveHourResetsAt: '2026-12-18T15:00:00Z',
+                fiveHourUtilizationBefore: 10,
+                fiveHourUtilization: after,
+                fiveHourDelta: after > 10 ? 1 : null,
+            });
+        }
+
+        const ledger = await getWindowTokenLedger(ORG);
+        expect(ledger.fiveHour?.monitoredDeltaPct).toBeCloseTo(1, 5);
+        expect(ledger.fiveHour?.confirmedTokens).toBe(16_000);
+        expect(ledger.fiveHour?.confirmedCostUsd).toBeCloseTo(0.096, 6);
+
+        const est = estimateWindowTokenCapacity(ledger, 11, 0, [], 'claude-sonnet-4-6');
+        expect(est.fiveHour.tokensPer1Pct).toBeCloseTo(16_000, 0);
+        expect(est.fiveHour.estimatedCapTokens).toBe(1_600_000);
+        expect(est.fiveHour.estimatedCapUsd).toBeCloseTo(9.6, 2);
+    });
+
+    it('ignores external usage jumps (e.g. Claude Code / mobile) when calibrating capacity', async () => {
+        // Turn 1: 10% -> 12% (+2%) with 20k tokens ($0.10)
+        await recordWindowLedgerTurn(ORG, {
+            model: 'claude-sonnet-4-6',
+            inputTokens: 15_000,
+            outputTokens: 5_000,
+            costUsd: 0.12,
+            fiveHourResetsAt: '2026-12-18T15:00:00Z',
+            fiveHourUtilizationBefore: 10,
+            fiveHourUtilization: 12,
+            fiveHourDelta: 2,
+        });
+
+        // External Claude Code consumes +30% (12% -> 42%).
+        // Turn 2 in Chrome: 42% -> 44% (+2%) with 20k tokens ($0.12)
+        await recordWindowLedgerTurn(ORG, {
+            model: 'claude-sonnet-4-6',
+            inputTokens: 15_000,
+            outputTokens: 5_000,
+            costUsd: 0.12,
+            fiveHourResetsAt: '2026-12-18T15:00:00Z',
+            fiveHourUtilizationBefore: 42,
+            fiveHourUtilization: 44,
+            fiveHourDelta: 2,
+        });
+
+        const ledger = await getWindowTokenLedger(ORG);
+        expect(ledger.fiveHour?.externalDeltaPct).toBeCloseTo(30, 5);
+        expect(ledger.fiveHour?.monitoredDeltaPct).toBeCloseTo(4, 5);
+
+        const est = estimateWindowTokenCapacity(ledger, 44, 0, [], 'claude-sonnet-4-6');
+        expect(est.fiveHour.externalDeltaPct).toBeCloseTo(30, 5);
+        // 40k tokens / 4% = 10k tok/1% (NOT 40k / 34% = 1.17k tok/1%)
+        expect(est.fiveHour.tokensPer1Pct).toBeCloseTo(10_000, 0);
+        expect(est.fiveHour.estimatedCapTokens).toBe(1_000_000);
+    });
+
+    it('tracks 7-day rolling window decay without losing subsequent monitored deltas', async () => {
+        // Day 1: 30% -> 40% (+10%) with 500k tokens ($2.50)
+        await recordWindowLedgerTurn(ORG, {
+            model: 'claude-sonnet-4-6',
+            inputTokens: 400_000,
+            outputTokens: 100_000,
+            costUsd: 2.7,
+            sevenDayResetsAt: '2026-12-25T00:00:00Z',
+            sevenDayUtilizationBefore: 30,
+            sevenDayUtilization: 40,
+            sevenDayDelta: 10,
+        });
+
+        // Day 3: old rolling usage expired so 7d dropped 40% -> 32%, then user spends 32% -> 35% (+3%)
+        await recordWindowLedgerTurn(ORG, {
+            model: 'claude-sonnet-4-6',
+            inputTokens: 120_000,
+            outputTokens: 30_000,
+            costUsd: 0.81,
+            sevenDayResetsAt: '2026-12-25T00:00:00Z',
+            sevenDayUtilizationBefore: 32,
+            sevenDayUtilization: 35,
+            sevenDayDelta: 3,
+        });
+
+        const ledger = await getWindowTokenLedger(ORG);
+        expect(ledger.sevenDay?.monitoredDeltaPct).toBeCloseTo(13, 5);
+
+        const est = estimateWindowTokenCapacity(ledger, 0, 35, [], 'claude-sonnet-4-6');
+        // 650k tokens / 13% = 50k tok/1% -> 5M cap
+        expect(est.sevenDay.tokensPer1Pct).toBeCloseTo(50_000, 0);
+        expect(est.sevenDay.estimatedCapTokens).toBe(5_000_000);
+    });
+
+    it('normalizes mixed Opus + Haiku usage via USD/1% into activeModel capacity and pure no-cache equivalents', async () => {
+        // Opus 4.7 ($5/M in, $25/M out): 50k in + 10k out = $0.50 -> moves 5% ($0.10 per 1%)
+        await recordWindowLedgerTurn(ORG, {
+            model: 'claude-opus-4-7',
+            inputTokens: 50_000,
+            outputTokens: 10_000,
+            costUsd: 0.5,
+            fiveHourResetsAt: '2026-12-18T15:00:00Z',
+            fiveHourUtilizationBefore: 0,
+            fiveHourUtilization: 5,
+            fiveHourDelta: 5,
+        });
+
+        // Haiku 4.5 ($1/M in, $5/M out): 50k in + 10k out = $0.10 -> moves 1% ($0.10 per 1%)
+        await recordWindowLedgerTurn(ORG, {
+            model: 'claude-haiku-4-5',
+            inputTokens: 50_000,
+            outputTokens: 10_000,
+            costUsd: 0.1,
+            fiveHourResetsAt: '2026-12-18T15:00:00Z',
+            fiveHourUtilizationBefore: 5,
+            fiveHourUtilization: 6,
+            fiveHourDelta: 1,
+        });
+
+        const ledger = await getWindowTokenLedger(ORG);
+        // Calibrated rate is $0.60 / 6% = $0.10 per 1% -> $10.00 full 5h cap, $9.40 remaining at 6%.
+        const estOnHaiku = estimateWindowTokenCapacity(ledger, 6, 0, [], 'claude-haiku-4-5');
+        const estOnOpus = estimateWindowTokenCapacity(ledger, 6, 0, [], 'claude-opus-4-7');
+
+        expect(estOnHaiku.fiveHour.usdPer1Pct).toBeCloseTo(0.1, 4);
+        expect(estOnOpus.fiveHour.usdPer1Pct).toBeCloseTo(0.1, 4);
+        // Haiku is 5x cheaper than Opus, so remaining capacity in tokens on Haiku is 5x Opus.
+        expect(estOnHaiku.fiveHour.estimatedRemainingTokens!).toBeCloseTo(estOnOpus.fiveHour.estimatedRemainingTokens! * 5, -2);
+        // Pure input-eq remaining at $9.40: Opus ($5/M) = 1.88M, Haiku ($1/M) = 9.4M.
+        expect(estOnOpus.fiveHour.estimatedRemainingInputEqTokens).toBe(1_880_000);
+        expect(estOnHaiku.fiveHour.estimatedRemainingInputEqTokens).toBe(9_400_000);
+        expect(estOnOpus.fiveHour.modelRemainingEstimates).toHaveLength(3);
+    });
 });

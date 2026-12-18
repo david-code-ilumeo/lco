@@ -55,21 +55,18 @@ function creditBudget(overrides: Partial<UsageBudgetCredit> = {}): UsageBudgetCr
 describe('UsageBudgetCard — empty states', () => {
     it('prompts the user to open claude.ai when off-tab and budget is null', () => {
         render(<UsageBudgetCard budget={null} isClaudeTab={false} />);
-        expect(screen.getByText('Open claude.ai to load usage data')).toBeTruthy();
+        expect(screen.getByText('Abra o claude.ai para carregar os dados de uso')).toBeTruthy();
     });
 
     it('shows the "account type not supported" message when on-tab but budget is null', () => {
-        // null on a Claude tab means the fetch failed before the parser could
-        // classify anything; we still tell the user we cannot read their account
-        // rather than nudge them somewhere they already are.
         render(<UsageBudgetCard budget={null} isClaudeTab={true} />);
-        expect(screen.getByText(/can't read usage on this account type/i)).toBeTruthy();
+        expect(screen.getByText(/não é possível ler o uso neste tipo de conta/i)).toBeTruthy();
     });
 
     it('shows the "account type not supported" message on the unsupported variant', () => {
         const unsupported: UsageBudgetResult = { kind: 'unsupported' };
         render(<UsageBudgetCard budget={unsupported} isClaudeTab={true} />);
-        expect(screen.getByText(/can't read usage on this account type/i)).toBeTruthy();
+        expect(screen.getByText(/não é possível ler o uso neste tipo de conta/i)).toBeTruthy();
     });
 });
 
@@ -80,8 +77,8 @@ describe('UsageBudgetCard — empty states', () => {
 describe('UsageBudgetCard — session variant', () => {
     it('renders the session and weekly bars side by side', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} />);
-        expect(screen.getByText('Session')).toBeTruthy();
-        expect(screen.getByText('Weekly')).toBeTruthy();
+        expect(screen.getByText('Sessão')).toBeTruthy();
+        expect(screen.getByText('Semanal')).toBeTruthy();
     });
 
     it('shows the agent-provided status label as the primary line', () => {
@@ -101,8 +98,8 @@ describe('UsageBudgetCard — session variant', () => {
         const budget = sessionBudget({ sessionMinutesUntilReset: 73, weeklyResetLabel: 'Wed 9:00 AM' });
         render(<UsageBudgetCard budget={budget} isClaudeTab={true} />);
         // "73 min" formats to "1h 13m" inside the card.
-        expect(screen.getByText(/Session resets in 1h 13m/)).toBeTruthy();
-        expect(screen.getByText(/Weekly resets Wed 9:00 AM/)).toBeTruthy();
+        expect(screen.getByText(/Sessão reinicia em 1h 13m/)).toBeTruthy();
+        expect(screen.getByText(/Semanal reinicia Wed 9:00 AM/)).toBeTruthy();
     });
 
     it('does not render the Enterprise pill on the session variant', () => {
@@ -128,9 +125,9 @@ describe('UsageBudgetCard — credit variant', () => {
 
     it('shows a single Monthly bar (no Session, no Weekly)', () => {
         render(<UsageBudgetCard budget={creditBudget()} isClaudeTab={true} />);
-        expect(screen.getByText('Monthly')).toBeTruthy();
-        expect(screen.queryByText('Session')).toBeNull();
-        expect(screen.queryByText('Weekly')).toBeNull();
+        expect(screen.getByText('Mensal')).toBeTruthy();
+        expect(screen.queryByText('Sessão')).toBeNull();
+        expect(screen.queryByText('Semanal')).toBeNull();
     });
 
     it('renders the rounded utilization percentage', () => {
@@ -167,41 +164,41 @@ describe('UsageBudgetCard — weekly ETA', () => {
 
     it('renders the ETA line when eta is non-null on the session variant', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} weeklyEta={makeEta('high')} />);
-        expect(screen.getByText(/At this pace/)).toBeTruthy();
+        expect(screen.getByText(/Neste ritmo/)).toBeTruthy();
     });
 
     it('does not render the ETA line when eta is null', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} weeklyEta={null} />);
-        expect(screen.queryByText(/At this pace/)).toBeNull();
-        expect(screen.queryByText(/Estimating/)).toBeNull();
-        expect(screen.queryByText(/Estimated cap/)).toBeNull();
+        expect(screen.queryByText(/Neste ritmo/)).toBeNull();
+        expect(screen.queryByText(/Estimando/)).toBeNull();
+        expect(screen.queryByText(/Limite estimado/)).toBeNull();
     });
 
     it('does not render the ETA line when weeklyEta prop is omitted', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} />);
-        expect(screen.queryByText(/At this pace/)).toBeNull();
+        expect(screen.queryByText(/Neste ritmo/)).toBeNull();
     });
 
-    it('shows "At this pace" copy for high confidence', () => {
+    it('shows high confidence copy', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} weeklyEta={makeEta('high')} />);
-        expect(screen.getByText(/At this pace, you'll hit your weekly cap by/)).toBeTruthy();
+        expect(screen.getByText(/Neste ritmo, você atingirá o limite semanal em/)).toBeTruthy();
     });
 
-    it('shows "Estimated cap" copy for medium confidence', () => {
+    it('shows medium confidence copy', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} weeklyEta={makeEta('medium')} />);
-        expect(screen.getByText(/Estimated cap:/)).toBeTruthy();
-        expect(screen.getByText(/Estimate firms up/)).toBeTruthy();
+        expect(screen.getByText(/Limite estimado:/)).toBeTruthy();
+        expect(screen.getByText(/A estimativa melhora/)).toBeTruthy();
     });
 
-    it('shows "Estimating" copy for low confidence', () => {
+    it('shows low confidence copy', () => {
         render(<UsageBudgetCard budget={sessionBudget()} isClaudeTab={true} weeklyEta={makeEta('low')} />);
-        expect(screen.getByText(/Estimating:/)).toBeTruthy();
-        expect(screen.getByText(/Need more data/)).toBeTruthy();
+        expect(screen.getByText(/Estimando:/)).toBeTruthy();
+        expect(screen.getByText(/Precisamos de mais dados/)).toBeTruthy();
     });
 
     it('does not render ETA on the credit (Enterprise) variant', () => {
         render(<UsageBudgetCard budget={creditBudget()} isClaudeTab={true} weeklyEta={makeEta('high')} />);
-        expect(screen.queryByText(/At this pace/)).toBeNull();
+        expect(screen.queryByText(/Neste ritmo/)).toBeNull();
     });
 });
 
@@ -253,10 +250,10 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={[]}
             />,
         );
-        expect(screen.getByText(/Need 7\+ days of usage/)).toBeTruthy();
+        expect(screen.getByText(/Precisamos de 7\+ dias de uso/)).toBeTruthy();
     });
 
-    it('renders high-confidence "On track" copy with projected and limit amounts', () => {
+    it('renders high-confidence projection copy with projected and limit amounts', () => {
         render(
             <UsageBudgetCard
                 budget={creditBudget()}
@@ -265,7 +262,7 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={[]}
             />,
         );
-        expect(screen.getByText(/On track for \$312\.00 of \$500\.00 by/)).toBeTruthy();
+        expect(screen.getByText(/Projeção de \$312\.00 de \$500\.00 até/)).toBeTruthy();
     });
 
     it('renders medium-confidence copy with the firm-up qualifier', () => {
@@ -277,8 +274,8 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={[]}
             />,
         );
-        expect(screen.getByText(/Estimated month-end:/)).toBeTruthy();
-        expect(screen.getByText(/Estimate firms up over the next week/)).toBeTruthy();
+        expect(screen.getByText(/Fim do mês estimado:/)).toBeTruthy();
+        expect(screen.getByText(/A estimativa melhora na próxima semana/)).toBeTruthy();
     });
 
     it('renders low-confidence copy with the "need more data" hedge', () => {
@@ -290,8 +287,8 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={[]}
             />,
         );
-        expect(screen.getByText(/^Estimating:/)).toBeTruthy();
-        expect(screen.getByText(/Need more data for confidence/)).toBeTruthy();
+        expect(screen.getByText(/^Estimando:/)).toBeTruthy();
+        expect(screen.getByText(/Precisamos de mais dados para maior precisão/)).toBeTruthy();
     });
 
     it('renders top spenders using the pre-resolved subject on each entry', () => {
@@ -303,7 +300,7 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={makeSpenders()}
             />,
         );
-        expect(screen.getByText('Top conversations this month')).toBeTruthy();
+        expect(screen.getByText('Principais conversas neste mês')).toBeTruthy();
         expect(screen.getByText('Refactor auth middleware')).toBeTruthy();
         expect(screen.getByText('Q2 hiring plan draft')).toBeTruthy();
         // conv-C carries the fallback subject set by the hook when getConversation
@@ -323,9 +320,9 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
         expect(screen.getByText('$94.12')).toBeTruthy();
         expect(screen.getByText('$42.80')).toBeTruthy();
         expect(screen.getByText('$21.50')).toBeTruthy();
-        expect(screen.getByText('18 turns')).toBeTruthy();
-        expect(screen.getByText('11 turns')).toBeTruthy();
-        expect(screen.getByText('6 turns')).toBeTruthy();
+        expect(screen.getByText('18 turnos')).toBeTruthy();
+        expect(screen.getByText('11 turnos')).toBeTruthy();
+        expect(screen.getByText('6 turnos')).toBeTruthy();
     });
 
     it('hides the top-spenders section when the list is empty', () => {
@@ -337,7 +334,7 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={[]}
             />,
         );
-        expect(screen.queryByText('Top conversations this month')).toBeNull();
+        expect(screen.queryByText('Principais conversas neste mês')).toBeNull();
     });
 
     it('does not render trajectory copy on the session variant', () => {
@@ -349,8 +346,8 @@ describe('UsageBudgetCard — spend trajectory (credit variant)', () => {
                 topSpendConversations={makeSpenders()}
             />,
         );
-        expect(screen.queryByText(/On track for/)).toBeNull();
-        expect(screen.queryByText(/Need 7\+ days of usage/)).toBeNull();
-        expect(screen.queryByText('Top conversations this month')).toBeNull();
+        expect(screen.queryByText(/Projeção de/)).toBeNull();
+        expect(screen.queryByText(/Precisamos de 7\+ dias de uso/)).toBeNull();
+        expect(screen.queryByText('Principais conversas neste mês')).toBeNull();
     });
 });

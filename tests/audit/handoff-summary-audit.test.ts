@@ -44,34 +44,34 @@ function makeHealth(level: 'healthy' | 'degrading' | 'critical'): HealthScore {
 describe('buildHandoffSummary', () => {
     test('contains continuation header', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('healthy') });
-        expect(result).toContain('[Continuing from a previous conversation]');
+        expect(result).toContain('[Continuando de uma conversa anterior]');
     });
 
     test('contains session metadata', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('healthy') });
-        expect(result).toContain('10 turns');
+        expect(result).toContain('10 turnos');
         expect(result).toContain('Sonnet 4.6');
     });
 
     test('critical health explains context window was full', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('critical') });
-        expect(result).toContain('context window was nearly full');
+        expect(result).toContain('janela de contexto estava quase cheia');
     });
 
     test('degrading health explains conversation was getting long', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('degrading') });
-        expect(result).toContain('conversation was getting long');
+        expect(result).toContain('conversa estava ficando longa');
     });
 
     test('healthy explains keeping things focused', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('healthy') });
-        expect(result).toContain('keep things focused');
+        expect(result).toContain('manter o foco');
     });
 
     test('includes DNA subject and lastContext', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('healthy') });
-        expect(result).toContain('Started with: Debug the authentication flow');
-        expect(result).toContain('Last working on: Fix the JWT refresh token expiry');
+        expect(result).toContain('Começamos com: Debug the authentication flow');
+        expect(result).toContain('Último assunto trabalhado: Fix the JWT refresh token expiry');
     });
 
     test('skips lastContext when same as subject', () => {
@@ -79,9 +79,9 @@ describe('buildHandoffSummary', () => {
             dna: { subject: 'same topic', lastContext: 'same topic', hints: ['same topic'] },
         });
         const result = buildHandoffSummary({ conversation: record, health: makeHealth('healthy') });
-        expect(result).toContain('Started with: same topic');
-        // Should not have "Last working on: same topic" (duplicate)
-        expect(result).not.toContain('Last working on:');
+        expect(result).toContain('Começamos com: same topic');
+        // Should not have duplicate lastContext line
+        expect(result).not.toContain('Último assunto trabalhado:');
     });
 
     test('works without DNA (legacy records)', () => {
@@ -90,19 +90,19 @@ describe('buildHandoffSummary', () => {
         });
         const result = buildHandoffSummary({ conversation: record, health: makeHealth('healthy') });
         // Should still have header and metadata, but no DNA section
-        expect(result).toContain('[Continuing from a previous conversation]');
-        expect(result).not.toContain('Started with:');
+        expect(result).toContain('[Continuando de uma conversa anterior]');
+        expect(result).not.toContain('Começamos com:');
     });
 
     test('ends with prompt for next steps', () => {
         const result = buildHandoffSummary({ conversation: makeRecord(), health: makeHealth('healthy') });
-        expect(result).toContain('what I need to work on next');
+        expect(result).toContain('o que preciso fazer a seguir');
     });
 
-    test('single turn uses singular "turn"', () => {
+    test('single turn uses singular "turno"', () => {
         const record = makeRecord({ turnCount: 1 });
         const result = buildHandoffSummary({ conversation: record, health: makeHealth('healthy') });
-        expect(result).toContain('1 turn,');
+        expect(result).toContain('1 turno,');
     });
 });
 

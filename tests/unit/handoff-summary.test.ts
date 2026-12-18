@@ -53,7 +53,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation(),
             health: makeHealth('degrading'),
         });
-        expect(result).toContain('[Continuing from a previous conversation]');
+        expect(result).toContain('[Continuando de uma conversa anterior]');
     });
 
     it('includes turn count and token count', () => {
@@ -61,7 +61,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation({ turnCount: 25, totalInputTokens: 100000, totalOutputTokens: 20000 }),
             health: makeHealth('degrading'),
         });
-        expect(result).toContain('25 turns');
+        expect(result).toContain('25 turnos');
         expect(result).toContain('120.0k tokens');
     });
 
@@ -78,7 +78,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation(),
             health: makeHealth('critical'),
         });
-        expect(result).toContain('context window was nearly full');
+        expect(result).toContain('janela de contexto estava quase cheia');
     });
 
     it('explains degrading health reason', () => {
@@ -86,7 +86,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation(),
             health: makeHealth('degrading'),
         });
-        expect(result).toContain('earlier details were fading');
+        expect(result).toContain('detalhes anteriores estavam se perdendo');
     });
 
     it('uses neutral reason for healthy', () => {
@@ -94,7 +94,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation(),
             health: makeHealth('healthy'),
         });
-        expect(result).toContain('keep things focused');
+        expect(result).toContain('manter o foco');
     });
 
     it('ends with a prompt for the user to continue', () => {
@@ -102,7 +102,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation(),
             health: makeHealth('degrading'),
         });
-        expect(result).toContain('continue from where we left off');
+        expect(result).toContain('continue de onde paramos');
     });
 
     it('uses singular "turn" for single-turn conversations', () => {
@@ -110,7 +110,7 @@ describe('buildHandoffSummary', () => {
             conversation: makeConversation({ turnCount: 1 }),
             health: makeHealth('degrading'),
         });
-        expect(result).toContain('1 turn,');
+        expect(result).toContain('1 turno,');
     });
 });
 

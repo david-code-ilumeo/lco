@@ -45,8 +45,44 @@ export default defineContentScript({
     },
 });
 
+const PROMPT_CACHE_TTL_MS = 5 * 60 * 1000; // Anthropic 5-minute prompt cache TTL
+const USAGE_BASELINE_STALE_MS = 60_000;
+const USAGE_POST_STREAM_RETRY_MS = 900;
+const RESETS_AT_JITTER_MS = 120_000;
+
 function freshConvState(): ConversationState {
     return { turnCount: 0, contextPct: 0, contextHistory: [], model: '', contextWindow: 200000 };
+}
+
+function getTurnTotalContextTokens(turn: ConversationRecord['turns'][number] | undefined): number {
+    if (!turn) return 0;
+    return (
+        turn.inputTokens +
+        (turn.cacheCreationInputTokens ?? 0) +
+        (turn.cacheReadInputTokens ?? 0) +
+        turn.outputTokens
+    );
+}
+
+function hasWindowRolledOver(prevResetsAt: string | null, nextResetsAt: string | null, now: number): boolean {
+    if (!prevResetsAt) return false;
+    const prevMs = Date.parse(prevResetsAt);
+    if (Number.isFinite(prevMs) && prevMs <= now) return true;
+    if (!nextResetsAt) return false;
+    const nextMs = Date.parse(nextResetsAt);
+    if (!Number.isFinite(prevMs) || !Number.isFinite(nextMs)) return prevResetsAt !== nextResetsAt;
+    return Math.abs(nextMs - prevMs) > RESETS_AT_JITTER_MS;
+}
+
+function mergeHigherPrecisionPct(apiPct: number, ssePct: number): number {
+    // /usage often rounds utilization to whole integers while SSE message_limit carries
+    // fractional precision (0..1 -> 0..100). Preserve SSE decimals when they agree within 1pp.
+    const apiIsInt = Number.isInteger(apiPct);
+    const sseHasFraction = !Number.isInteger(ssePct);
+    if (apiIsInt && sseHasFraction && Math.abs(ssePct - apiPct) <= 1.0) {
+        return ssePct;
+    }
+    return apiPct;
 }
 
 /**
@@ -129,6 +165,22 @@ async function fetchAndStoreUsageLimits(
         // Fall back to the SSE limits when /usage is unsupported so Free users get full tracking.
         if (limits.kind === 'unsupported' && sseFallback) {
             limits = sseFallback;
+        } else if (
+            limits.kind === 'session' &&
+            sseFallback &&
+            Date.now() - sseFallback.capturedAt <= 30_000
+        ) {
+            limits = {
+                ...limits,
+                fiveHour: {
+                    ...limits.fiveHour,
+                    utilization: mergeHigherPrecisionPct(limits.fiveHour.utilization, sseFallback.fiveHour.utilization),
+                },
+                sevenDay: {
+                    ...limits.sevenDay,
+                    utilization: mergeHigherPrecisionPct(limits.sevenDay.utilization, sseFallback.sevenDay.utilization),
+                },
+            };
         }
 
         // Forward the typed result to the background. The kind discriminator
@@ -236,6 +288,9 @@ async function initializeMonitoring(): Promise<void> {
     // claude.ai omits message.usage.input_tokens in message_start, we can include
     // the re-sent conversation history in each turn's input token count.
     let conversationHistoryTokens = 0;
+    let lastTurnCompletedAt: number | null = null;
+    // Attachment tokens (images/PDFs) snapshotted right before attachmentMap is cleared on send.
+    let pendingAttachmentTokens = 0;
 
     // Generation counter: incremented on each navigation. Async restore callbacks
     // check this to avoid overwriting state from a newer conversation.
@@ -256,7 +311,60 @@ async function initializeMonitoring(): Promise<void> {
     // Last known 5-hour session utilization and 7-day weekly utilization from Anthropic's usage endpoint.
     let lastKnownUtilization: number | null = null;
     let lastKnownWeeklyUtilization: number | null = null;
+    let lastFiveHourResetsAt: string | null = null;
+    let lastSevenDayResetsAt: string | null = null;
+    let lastLimitsFetchedAt = 0;
     let latestSseLimits: UsageLimitsSession | null = null;
+
+    function recordLimitsSnapshot(budget: UsageBudgetResult, limits: UsageLimitsData): void {
+        if (budget.kind === 'unsupported') return;
+        lastKnownUtilization = getTrackedUtilization(budget);
+        if (budget.kind === 'session') {
+            lastKnownWeeklyUtilization = budget.weeklyPct;
+        }
+        if (limits.kind === 'session') {
+            lastFiveHourResetsAt = limits.fiveHour.resetsAt;
+            lastSevenDayResetsAt = limits.sevenDay.resetsAt;
+        }
+        lastLimitsFetchedAt = Date.now();
+    }
+
+    function refreshTokenEconomics(orgId: string): void {
+        safeSendMessage<{ medianTokensPer1Pct: Record<string, number>; medianPctPerInputToken: Record<string, number> } | null>({
+            type: 'GET_TOKEN_ECONOMICS',
+            organizationId: orgId,
+        }).then((result) => {
+            if (result && currentOrgId === orgId) {
+                cachedTokenEconomics = result.medianTokensPer1Pct;
+                cachedPctPerInputToken = result.medianPctPerInputToken;
+            }
+        }).catch(() => { /* non-critical; coaching and pre-submit degrade gracefully */ });
+    }
+
+    function refreshUsageBaselineIfStale(orgId: string, force = false): void {
+        if (!force && Date.now() - lastLimitsFetchedAt < USAGE_BASELINE_STALE_MS) return;
+        lastLimitsFetchedAt = Date.now();
+        fetchAndStoreUsageLimits(orgId).then(async fetched => {
+            if (!fetched || currentOrgId !== orgId) return;
+            const { budget, limits } = fetched;
+            if (budget.kind !== 'unsupported') {
+                recordLimitsSnapshot(budget, limits);
+                state = applyUsageBudget(state, budget);
+                if (budget.kind === 'session') {
+                    const eta = await computeEtaForOrg(orgId);
+                    if (currentOrgId !== orgId) return;
+                    state = applyWeeklyEta(state, eta);
+                }
+                overlay.render(state);
+            }
+        });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && currentOrgId) {
+            refreshUsageBaselineIfStale(currentOrgId);
+        }
+    });
 
     // Load user custom pricing overrides and keep them in sync.
     browser.storage.local.get(CUSTOM_PRICING_STORAGE_KEY).then((data) => {
@@ -330,7 +438,8 @@ async function initializeMonitoring(): Promise<void> {
             cumulativeOutput = record.totalOutputTokens;
             cumulativeCost = record.estimatedCost ?? 0;
             const lastTurn = record.turns[record.turns.length - 1];
-            conversationHistoryTokens = lastTurn ? (lastTurn.inputTokens + lastTurn.outputTokens) : 0;
+            conversationHistoryTokens = getTurnTotalContextTokens(lastTurn);
+            lastTurnCompletedAt = lastTurn?.completedAt ?? null;
             // applyRestoredConversation owns the contextPct formula.
             // buildConvStateFromRecord receives it to avoid duplication.
             state = applyRestoredConversation(state, record, null);
@@ -372,7 +481,8 @@ async function initializeMonitoring(): Promise<void> {
                 cumulativeOutput = record.totalOutputTokens;
                 cumulativeCost = record.estimatedCost ?? 0;
                 const lastTurn = record.turns[record.turns.length - 1];
-                conversationHistoryTokens = lastTurn ? (lastTurn.inputTokens + lastTurn.outputTokens) : 0;
+                conversationHistoryTokens = getTurnTotalContextTokens(lastTurn);
+                lastTurnCompletedAt = lastTurn?.completedAt ?? null;
                 state = applyRestoredConversation(state, record, null);
                 convState = buildConvStateFromRecord(record, state.contextPct ?? 0);
                 // Async restore path. Same reasoning as the synchronous restore
@@ -424,35 +534,8 @@ async function initializeMonitoring(): Promise<void> {
                 // first STREAM_COMPLETE can compute a delta in matching units.
                 // The unsupported variant has nothing to track or display.
                 const orgIdForEta = currentOrgId;
-                fetchAndStoreUsageLimits(currentOrgId).then(async fetched => {
-                    const budget = fetched?.budget ?? null;
-                    if (budget !== null && budget.kind !== 'unsupported') {
-                        lastKnownUtilization = getTrackedUtilization(budget);
-                        if (budget.kind === 'session') {
-                            lastKnownWeeklyUtilization = budget.weeklyPct;
-                        }
-                        state = applyUsageBudget(state, budget);
-                        if (budget.kind === 'session') {
-                            const eta = await computeEtaForOrg(orgIdForEta);
-                            if (currentOrgId !== orgIdForEta) return;
-                            state = applyWeeklyEta(state, eta);
-                        }
-                        overlay.render(state);
-                    }
-                });
-
-                // Pre-fetch token economics for the Delta Coach and Prompt Agent.
-                // Cross-conversation medians are expensive to recompute per turn;
-                // caching them here means they're ready by the first STREAM_COMPLETE.
-                safeSendMessage<{ medianTokensPer1Pct: Record<string, number>; medianPctPerInputToken: Record<string, number> } | null>({
-                    type: 'GET_TOKEN_ECONOMICS',
-                    organizationId: currentOrgId,
-                }).then((result) => {
-                    if (result) {
-                        cachedTokenEconomics = result.medianTokensPer1Pct;
-                        cachedPctPerInputToken = result.medianPctPerInputToken;
-                    }
-                }).catch(() => { /* non-critical; coaching and pre-submit degrade gracefully */ });
+                refreshUsageBaselineIfStale(orgIdForEta, true);
+                refreshTokenEconomics(currentOrgId);
             }
             return; // ORGANIZATION_DETECTED is handled; no further processing.
         }
@@ -461,6 +544,8 @@ async function initializeMonitoring(): Promise<void> {
         // in case ORGANIZATION_DETECTED was missed (e.g., inject.ts loaded late).
         if ('organizationId' in msg && typeof msg.organizationId === 'string' && currentOrgId === null) {
             currentOrgId = msg.organizationId;
+            refreshUsageBaselineIfStale(currentOrgId, true);
+            refreshTokenEconomics(currentOrgId);
             if (currentConversationId) {
                 safeSendMessage({
                     type: 'SET_ACTIVE_CONV',
@@ -474,6 +559,9 @@ async function initializeMonitoring(): Promise<void> {
         // Pre-send fallback: inject.ts posts DRAFT_ESTIMATE right before the fetch.
         // This guarantees a cost estimate even if the compose box observer is disconnected.
         if (msg.type === 'DRAFT_ESTIMATE') {
+            if (currentOrgId) {
+                refreshUsageBaselineIfStale(currentOrgId);
+            }
             const estimate = computePreSubmitEstimate({
                 draftCharCount: msg.draftCharCount,
                 model: convState.model || 'claude-sonnet-4-6',
@@ -510,6 +598,8 @@ async function initializeMonitoring(): Promise<void> {
                     cumulativeOutput = 0;
                     cumulativeCost = 0;
                     conversationHistoryTokens = 0;
+                    lastTurnCompletedAt = null;
+                    pendingAttachmentTokens = 0;
                     consecutiveShortFollowUps = 0;
                     lastDetailHeavy = false;
                     deltaHistory = [];
@@ -522,21 +612,40 @@ async function initializeMonitoring(): Promise<void> {
                     } satisfies SetActiveConvMessage).catch(() => {});
                 }
             }
+            // Snapshot attachment tokens (images/PDFs) before clearing the compose map so
+            // they are counted into the turn when SSE omits exact input_tokens.
+            if (attachmentMap.size > 0) {
+                const attachments: AttachmentDescriptor[] = [];
+                for (const tracked of attachmentMap.values()) attachments.push(tracked.descriptor);
+                const attCost = computeAttachmentCost(attachments, msg.model || convState.model || 'claude-sonnet-4-6');
+                pendingAttachmentTokens = Math.round((attCost.totalTokensLow + attCost.totalTokensHigh) / 2);
+            }
             // Clear draft estimate: the message has been sent, stream is starting.
             attachmentMap.clear();
             state = clearDraftEstimate(state);
-            const liveCacheRead = msg.cacheReadInputTokens ?? conversationHistoryTokens;
+            const isCacheWarm = lastTurnCompletedAt === null || (Date.now() - lastTurnCompletedAt) <= PROMPT_CACHE_TTL_MS;
+            const liveInputTokens = msg.hasExactInputTokens
+                ? msg.inputTokens
+                : msg.inputTokens + pendingAttachmentTokens;
+            const liveCacheCreation = msg.hasExactInputTokens
+                ? (msg.cacheCreationInputTokens ?? 0)
+                : (msg.cacheCreationInputTokens ?? (conversationHistoryTokens > 0 && !isCacheWarm ? conversationHistoryTokens : 0));
+            const liveCacheRead = msg.hasExactInputTokens
+                ? (msg.cacheReadInputTokens ?? 0)
+                : (msg.cacheReadInputTokens ?? (conversationHistoryTokens > 0 && isCacheWarm ? conversationHistoryTokens : 0));
             const liveMsg = {
                 ...msg,
+                inputTokens: liveInputTokens,
+                cacheCreationInputTokens: liveCacheCreation,
                 cacheReadInputTokens: liveCacheRead,
             };
             safeSendMessage({
                 type: 'STORE_TOKEN_BATCH',
                 platform: msg.platform,
                 model: msg.model,
-                inputTokens: msg.inputTokens,
+                inputTokens: liveInputTokens,
                 outputTokens: msg.outputTokens,
-                ...(msg.cacheCreationInputTokens ? { cacheCreationInputTokens: msg.cacheCreationInputTokens } : {}),
+                ...(liveCacheCreation > 0 ? { cacheCreationInputTokens: liveCacheCreation } : {}),
                 ...(liveCacheRead > 0 ? { cacheReadInputTokens: liveCacheRead } : {}),
                 stopReason: null,
             } satisfies StoreTokenBatchMessage).catch((err) => {
@@ -571,6 +680,8 @@ async function initializeMonitoring(): Promise<void> {
                     cumulativeOutput = 0;
                     cumulativeCost = 0;
                     conversationHistoryTokens = 0;
+                    lastTurnCompletedAt = null;
+                    pendingAttachmentTokens = 0;
                     consecutiveShortFollowUps = 0;
                     lastDetailHeavy = false;
                     deltaHistory = [];
@@ -584,14 +695,22 @@ async function initializeMonitoring(): Promise<void> {
                 }
             }
             // When claude.ai omits message.usage.input_tokens (hasExactInputTokens !== true),
-            // msg.inputTokens counts only the latest user prompt. Model the re-sent history
-            // (conversationHistoryTokens) as cacheReadInputTokens for realistic API-equivalent
-            // cost comparison with prompt caching, while summing all tokens for context %.
-            const effectiveInputTokens = msg.inputTokens;
-            const effectiveCacheCreation = msg.cacheCreationInputTokens ?? 0;
+            // msg.inputTokens counts only the latest user prompt + text attachments.
+            // Add any snapshotted binary attachment tokens (images/PDFs) and model the re-sent
+            // history using Anthropic's 5-minute prompt cache TTL: cacheRead (0.1x) while warm,
+            // cacheCreation (1.25x) after a >5m pause.
+            const completedNow = Date.now();
+            const isCacheWarm = lastTurnCompletedAt === null || (completedNow - lastTurnCompletedAt) <= PROMPT_CACHE_TTL_MS;
+            const attachmentAddon = msg.hasExactInputTokens ? 0 : pendingAttachmentTokens;
+            pendingAttachmentTokens = 0;
+
+            const effectiveInputTokens = msg.inputTokens + attachmentAddon;
+            const effectiveCacheCreation = msg.hasExactInputTokens
+                ? (msg.cacheCreationInputTokens ?? 0)
+                : (msg.cacheCreationInputTokens ?? (conversationHistoryTokens > 0 && !isCacheWarm ? conversationHistoryTokens : 0));
             const effectiveCacheRead = msg.hasExactInputTokens
                 ? (msg.cacheReadInputTokens ?? 0)
-                : (msg.cacheReadInputTokens ?? conversationHistoryTokens);
+                : (msg.cacheReadInputTokens ?? (conversationHistoryTokens > 0 && isCacheWarm ? conversationHistoryTokens : 0));
             const effectiveMsg = {
                 ...msg,
                 inputTokens: effectiveInputTokens,
@@ -599,14 +718,17 @@ async function initializeMonitoring(): Promise<void> {
                 cacheReadInputTokens: effectiveCacheRead,
             };
 
+            const turnToolResultTokens = msg.toolResultTokens ?? 0;
             const turnContextTokens =
                 effectiveInputTokens +
                 effectiveCacheCreation +
                 effectiveCacheRead +
+                turnToolResultTokens +
                 msg.outputTokens;
 
-            // Advance running transcript size for the next turn.
+            // Advance running transcript size and cache timestamp for the next turn.
             conversationHistoryTokens = turnContextTokens;
+            lastTurnCompletedAt = completedNow;
 
             // Update cumulative session totals for cost and token accounting.
             cumulativeInput += effectiveInputTokens;
@@ -620,7 +742,7 @@ async function initializeMonitoring(): Promise<void> {
             const ctxWindow = getContextWindowSize(msg.model) || 200000;
 
             const currentContextPct = ctxWindow > 0
-                ? ((effectiveInputTokens + effectiveCacheCreation + effectiveCacheRead) / ctxWindow) * 100
+                ? (turnContextTokens / ctxWindow) * 100
                 : 0;
 
             // Update conversation state before computing health (health depends on turnCount).
@@ -699,6 +821,8 @@ async function initializeMonitoring(): Promise<void> {
                 const convId = currentConversationId;
                 const utilizationBefore = lastKnownUtilization;
                 const weeklyUtilizationBefore = lastKnownWeeklyUtilization;
+                const fiveHourResetsAtBefore = lastFiveHourResetsAt;
+                const sevenDayResetsAtBefore = lastSevenDayResetsAt;
                 const turnInputTokens = effectiveInputTokens;
                 const turnOutputTokens = msg.outputTokens;
                 const turnThinkingTokens = msg.thinkingTokens ?? 0;
@@ -726,7 +850,25 @@ async function initializeMonitoring(): Promise<void> {
 
                 // fetchAndStoreUsageLimits catches all errors internally; it never
                 // throws. The .then() always runs.
-                fetchAndStoreUsageLimits(orgId, latestSseLimits).then(async fetched => {
+                // Retry once after 900ms if /usage returned the exact same value on a
+                // non-trivial turn, since Anthropic's rate-limit backend can lag behind message_stop.
+                const fetchWithRetry = async () => {
+                    let fetched = await fetchAndStoreUsageLimits(orgId, latestSseLimits);
+                    const weightedTurnTokens = turnInputTokens + turnOutputTokens + turnCacheCreation;
+                    if (
+                        fetched?.limits.kind === 'session' &&
+                        utilizationBefore !== null &&
+                        fetched.limits.fiveHour.utilization === utilizationBefore &&
+                        weightedTurnTokens >= 500
+                    ) {
+                        await new Promise<void>((r) => setTimeout(r, USAGE_POST_STREAM_RETRY_MS));
+                        const retried = await fetchAndStoreUsageLimits(orgId, latestSseLimits);
+                        if (retried) fetched = retried;
+                    }
+                    return fetched;
+                };
+
+                fetchWithRetry().then(async fetched => {
                     const budgetAfter = fetched?.budget ?? null;
                     const limitsAfter = fetched?.limits ?? null;
 
@@ -741,32 +883,40 @@ async function initializeMonitoring(): Promise<void> {
                         ? budgetAfter.weeklyPct
                         : null;
 
+                    // Detect idle window rollover: if the previous resetsAt passed or changed,
+                    // the new cycle started at 0% before this turn.
+                    const nowMs = Date.now();
+                    const fiveHourRolledOver = limitsAfter?.kind === 'session'
+                        && hasWindowRolledOver(fiveHourResetsAtBefore, limitsAfter.fiveHour.resetsAt, nowMs);
+                    const sevenDayRolledOver = limitsAfter?.kind === 'session'
+                        && hasWindowRolledOver(sevenDayResetsAtBefore, limitsAfter.sevenDay.resetsAt, nowMs);
+
+                    const effectiveBefore5h = fiveHourRolledOver ? 0 : utilizationBefore;
+                    const effectiveBefore7d = sevenDayRolledOver ? 0 : weeklyUtilizationBefore;
+
                     // Update the cached value so the next STREAM_COMPLETE has a
                     // fresh before-snapshot. Only update on valid (non-null) reads.
-                    if (utilizationAfter !== null) {
-                        lastKnownUtilization = utilizationAfter;
-                    }
-                    if (weeklyUtilizationAfter !== null) {
-                        lastKnownWeeklyUtilization = weeklyUtilizationAfter;
+                    if (budgetAfter !== null && limitsAfter !== null && budgetAfter.kind !== 'unsupported') {
+                        recordLimitsSnapshot(budgetAfter, limitsAfter);
                     }
 
                     // Delta is valid only when both snapshots exist and usage went up.
                     let deltaUtilization: number | null = null;
                     if (
-                        utilizationBefore !== null &&
+                        effectiveBefore5h !== null &&
                         utilizationAfter !== null &&
-                        utilizationAfter > utilizationBefore
+                        utilizationAfter > effectiveBefore5h
                     ) {
-                        deltaUtilization = utilizationAfter - utilizationBefore;
+                        deltaUtilization = utilizationAfter - effectiveBefore5h;
                     }
 
                     let deltaWeeklyUtilization: number | null = null;
                     if (
-                        weeklyUtilizationBefore !== null &&
+                        effectiveBefore7d !== null &&
                         weeklyUtilizationAfter !== null &&
-                        weeklyUtilizationAfter > weeklyUtilizationBefore
+                        weeklyUtilizationAfter > effectiveBefore7d
                     ) {
-                        deltaWeeklyUtilization = weeklyUtilizationAfter - weeklyUtilizationBefore;
+                        deltaWeeklyUtilization = weeklyUtilizationAfter - effectiveBefore7d;
                     }
 
                     // Apply fresh budget to overlay state. Combine with delta update in
@@ -817,7 +967,7 @@ async function initializeMonitoring(): Promise<void> {
                         const haikuKey = Object.keys(cachedTokenEconomics)
                             .find(k => k.startsWith('claude-haiku'));
                         const haikuMedian = haikuKey ? cachedTokenEconomics[haikuKey] : null;
-                        const totalTokens = turnInputTokens + turnOutputTokens;
+                        const totalTokens = turnInputTokens + turnOutputTokens + turnCacheCreation + turnCacheRead;
                         const haikuMedianDelta = (haikuMedian && haikuMedian > 0)
                             ? totalTokens / haikuMedian
                             : null;
@@ -859,13 +1009,17 @@ async function initializeMonitoring(): Promise<void> {
                         topicHint: turnTopicHint,
                         deltaUtilization,
                         deltaWeeklyUtilization,
-                        fiveHourUtilizationBefore: utilizationBefore,
+                        fiveHourUtilizationBefore: effectiveBefore5h,
                         fiveHourUtilization: limitsAfter?.kind === 'session' ? limitsAfter.fiveHour.utilization : null,
                         fiveHourResetsAt: limitsAfter?.kind === 'session' ? limitsAfter.fiveHour.resetsAt : null,
-                        sevenDayUtilizationBefore: weeklyUtilizationBefore,
+                        sevenDayUtilizationBefore: effectiveBefore7d,
                         sevenDayUtilization: limitsAfter?.kind === 'session' ? limitsAfter.sevenDay.utilization : null,
                         sevenDayResetsAt: limitsAfter?.kind === 'session' ? limitsAfter.sevenDay.resetsAt : null,
-                    } satisfies RecordTurnMessage).catch((err) => {
+                    } satisfies RecordTurnMessage).then(() => {
+                        if (deltaUtilization !== null || deltaWeeklyUtilization !== null) {
+                            refreshTokenEconomics(orgId);
+                        }
+                    }).catch((err) => {
                         console.error('[LCO-ERROR] Failed to record conversation turn:', err);
                     });
                 });
@@ -904,30 +1058,32 @@ async function initializeMonitoring(): Promise<void> {
         }
 
         if (msg.type === 'MESSAGE_LIMIT_UPDATE') {
-            if (typeof msg.fiveHourUtilization === 'number') {
+            if (typeof msg.fiveHourUtilization === 'number' || typeof msg.sevenDayUtilization === 'number') {
                 const now = Date.now();
                 latestSseLimits = {
                     kind: 'session',
                     fiveHour: {
-                        utilization: msg.fiveHourUtilization,
-                        resetsAt: msg.fiveHourResetsAt ?? new Date(now + 5 * 3600_000).toISOString(),
+                        utilization: msg.fiveHourUtilization ?? latestSseLimits?.fiveHour.utilization ?? (lastKnownUtilization ?? 0),
+                        resetsAt: msg.fiveHourResetsAt ?? latestSseLimits?.fiveHour.resetsAt ?? (lastFiveHourResetsAt ?? new Date(now + 5 * 3600_000).toISOString()),
                     },
                     sevenDay: {
-                        utilization: msg.sevenDayUtilization ?? 0,
-                        resetsAt: msg.sevenDayResetsAt ?? new Date(now + 7 * 86400_000).toISOString(),
+                        utilization: msg.sevenDayUtilization ?? latestSseLimits?.sevenDay.utilization ?? (lastKnownWeeklyUtilization ?? 0),
+                        resetsAt: msg.sevenDayResetsAt ?? latestSseLimits?.sevenDay.resetsAt ?? (lastSevenDayResetsAt ?? new Date(now + 7 * 86400_000).toISOString()),
                     },
                     capturedAt: now,
                 };
             }
-            safeSendMessage({
-                type: 'STORE_MESSAGE_LIMIT',
-                platform: msg.platform,
-                messageLimitUtilization: msg.messageLimitUtilization,
-            } satisfies StoreMessageLimitMessage).catch((err) => {
-                console.error('[LCO-ERROR] Failed to forward MESSAGE_LIMIT_UPDATE to background:', err);
-            });
-            state = applyMessageLimit(state, msg.messageLimitUtilization);
-            overlay.render(state);
+            if (typeof msg.messageLimitUtilization === 'number') {
+                safeSendMessage({
+                    type: 'STORE_MESSAGE_LIMIT',
+                    platform: msg.platform,
+                    messageLimitUtilization: msg.messageLimitUtilization,
+                } satisfies StoreMessageLimitMessage).catch((err) => {
+                    console.error('[LCO-ERROR] Failed to forward MESSAGE_LIMIT_UPDATE to background:', err);
+                });
+                state = applyMessageLimit(state, msg.messageLimitUtilization);
+                overlay.render(state);
+            }
         }
     });
 
@@ -1259,12 +1415,8 @@ async function initializeMonitoring(): Promise<void> {
                     cumulativeOutput = record.totalOutputTokens;
                     cumulativeCost = record.estimatedCost ?? 0;
                     const lastTurn = record.turns.at(-1);
-                    conversationHistoryTokens = lastTurn
-                        ? lastTurn.inputTokens +
-                          (lastTurn.cacheCreationInputTokens ?? 0) +
-                          (lastTurn.cacheReadInputTokens ?? 0) +
-                          lastTurn.outputTokens
-                        : 0;
+                    conversationHistoryTokens = getTurnTotalContextTokens(lastTurn);
+                    lastTurnCompletedAt = lastTurn?.completedAt ?? null;
                     state = applyRestoredConversation(state, record, null);
                     convState = buildConvStateFromRecord(record, state.contextPct ?? 0);
                     const health = computeHealthScore({
@@ -1307,6 +1459,8 @@ async function initializeMonitoring(): Promise<void> {
         cumulativeOutput = 0;
         cumulativeCost = 0;
         conversationHistoryTokens = 0;
+        lastTurnCompletedAt = null;
+        pendingAttachmentTokens = 0;
         consecutiveShortFollowUps = 0;
         lastDetailHeavy = false;
         deltaHistory = [];
@@ -1338,12 +1492,8 @@ async function initializeMonitoring(): Promise<void> {
                 cumulativeOutput = record.totalOutputTokens;
                 cumulativeCost = record.estimatedCost ?? 0;
                 const lastTurn = record.turns.at(-1);
-                conversationHistoryTokens = lastTurn
-                    ? lastTurn.inputTokens +
-                      (lastTurn.cacheCreationInputTokens ?? 0) +
-                      (lastTurn.cacheReadInputTokens ?? 0) +
-                      lastTurn.outputTokens
-                    : 0;
+                conversationHistoryTokens = getTurnTotalContextTokens(lastTurn);
+                lastTurnCompletedAt = lastTurn?.completedAt ?? null;
                 state = applyRestoredConversation(state, record, null);
                 convState = buildConvStateFromRecord(record, state.contextPct ?? 0);
                 // SPA navigation restore. New conversation, no live draft

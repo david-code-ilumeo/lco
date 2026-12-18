@@ -191,16 +191,16 @@ describe('weekly bar zone class', () => {
 // ── Label text ────────────────────────────────────────────────────────────────
 
 describe('weekly bar label', () => {
-    it('shows rounded percentage with "weekly" suffix', () => {
+    it('shows rounded percentage with "semanal" suffix', () => {
         const { overlay, shadow } = mountOverlay();
         overlay.render(applyUsageBudget(INITIAL_STATE, makeBudget(71)));
-        expect(getWeeklyLabel(shadow)!.textContent).toBe('71% weekly');
+        expect(getWeeklyLabel(shadow)!.textContent).toBe('71% semanal');
     });
 
     it('rounds fractional percentages', () => {
         const { overlay, shadow } = mountOverlay();
         overlay.render(applyUsageBudget(INITIAL_STATE, makeBudget(71.6)));
-        expect(getWeeklyLabel(shadow)!.textContent).toBe('72% weekly');
+        expect(getWeeklyLabel(shadow)!.textContent).toBe('72% semanal');
     });
 });
 
@@ -263,14 +263,14 @@ describe('overlay ETA label', () => {
         expect(getEtaEl(shadow)!.style.display).not.toBe('none');
     });
 
-    it('shows a non-empty label containing "at this pace"', () => {
+    it('shows a non-empty label containing "neste ritmo"', () => {
         const { overlay, shadow } = mountOverlay();
         const state = applyWeeklyEta(
             applyUsageBudget(INITIAL_STATE, makeBudget(50)),
             makeEta(NOW + 6 * 60 * 60 * 1000),
         );
         overlay.render(state);
-        expect(getEtaEl(shadow)!.textContent).toMatch(/at this pace/i);
+        expect(getEtaEl(shadow)!.textContent).toMatch(/neste ritmo/i);
     });
 
     it('hides when weeklyEta is cleared back to null', () => {

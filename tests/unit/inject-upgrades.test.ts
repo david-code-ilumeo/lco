@@ -63,6 +63,13 @@ describe('inject.ts source invariants for Request / Uint8Array / SSE deltas', ()
         expect(injectSource).toContain('message_limit.windows.5h.utilization');
         expect(injectSource).toContain('message_limit.windows.7d.utilization');
     });
+
+    it('extracts attachment text, accumulates multi-step tool outputs/results, and separates 5h/7d RPC frames', () => {
+        expect(injectSource).toContain('attachmentText');
+        expect(injectSource).toContain('toolResultTextBuffer');
+        expect(injectSource).toContain('completedStepOutputTokens');
+        expect(injectSource).toContain('hasExactInputTokens: summary.hasRealInputTokens');
+    });
 });
 
 describe('Bridge validation for extended token fields', () => {

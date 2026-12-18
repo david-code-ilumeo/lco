@@ -19,8 +19,10 @@ export interface TokenBatchPayload {
     outputTokens: number;
     thinkingTokens?: number;
     toolTokens?: number;
+    toolResultTokens?: number;
     cacheCreationInputTokens?: number;
     cacheReadInputTokens?: number;
+    hasExactInputTokens?: boolean;
     model: string;
     /** Organization UUID extracted from the API URL. Used for account isolation. */
     organizationId?: string;
@@ -38,6 +40,8 @@ export interface StreamCompletePayload {
     outputTokens: number;
     thinkingTokens?: number;
     toolTokens?: number;
+    /** Tokens from server-injected tool_result / web_search_tool_result blocks that grow context. */
+    toolResultTokens?: number;
     cacheCreationInputTokens?: number;
     cacheReadInputTokens?: number;
     hasExactInputTokens?: boolean;
@@ -96,7 +100,7 @@ export interface MessageLimitPayload {
     type: 'MESSAGE_LIMIT_UPDATE';
     token: string;
     platform: string;
-    messageLimitUtilization: number;
+    messageLimitUtilization?: number;
     /** 5-hour window utilization (0-100) from message_limit SSE, when present. */
     fiveHourUtilization?: number;
     /** ISO 8601 reset timestamp for 5-hour window. */
@@ -194,6 +198,8 @@ export interface RecordTurnMessage {
     outputTokens: number;
     thinkingTokens?: number;
     toolTokens?: number;
+    /** Tokens from server-injected tool_result / web_search_tool_result blocks that grow context. */
+    toolResultTokens?: number;
     cacheCreationInputTokens?: number;
     cacheReadInputTokens?: number;
     hasExactInputTokens?: boolean;

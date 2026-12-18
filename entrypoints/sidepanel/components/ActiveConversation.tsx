@@ -5,7 +5,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { ConversationRecord } from '../../../lib/conversation-store';
 import type { HealthScore } from '../../../lib/health-score';
 import type { UsageBudgetResult } from '../../../lib/message-types';
-import { formatTokens, formatApiRateCost } from '../../../lib/format';
+import { formatTokens, formatApiRateCost, formatModel } from '../../../lib/format';
 import { getContextWindowSize, lookupModel } from '../../../lib/pricing';
 import TurnTicker from './TurnTicker';
 
@@ -17,6 +17,8 @@ interface Props {
 
 function formatModelShort(model: string): string {
     if (!model || model === 'unknown') return 'Modelo desconhecido';
+    const formatted = formatModel(model);
+    if (formatted !== model) return formatted;
     return model
         .replace(/^claude-/, '')
         .replace(/-\d{8}$/, '')
@@ -62,9 +64,9 @@ export default function ActiveConversation({ conv, health, budget }: Props) {
     const subject = conv.dna?.subject || 'Nova conversa';
     const ctxWindow = getContextWindowSize(conv.model);
     const pricing = lookupModel(conv.model);
-    const totalThinking = conv.turns.reduce((sum, t) => sum + (t.thinkingTokens ?? 0), 0);
-    const totalCacheRead = conv.turns.reduce((sum, t) => sum + (t.cacheReadInputTokens ?? 0), 0);
-    const totalCacheWrite = conv.turns.reduce((sum, t) => sum + (t.cacheCreationInputTokens ?? 0), 0);
+    const totalThinking = conv.totalThinkingTokens ?? conv.turns.reduce((sum, t) => sum + (t.thinkingTokens ?? 0), 0);
+    const totalCacheRead = conv.totalCacheReadTokens ?? conv.turns.reduce((sum, t) => sum + (t.cacheReadInputTokens ?? 0), 0);
+    const totalCacheWrite = conv.totalCacheCreationTokens ?? conv.turns.reduce((sum, t) => sum + (t.cacheCreationInputTokens ?? 0), 0);
     const totalCache = totalCacheRead + totalCacheWrite;
     const totalProcessedTokens = conv.totalInputTokens + conv.totalOutputTokens + totalCache;
 

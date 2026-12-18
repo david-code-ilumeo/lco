@@ -145,10 +145,10 @@ describe('growth_warning signals', () => {
             contextHistory: [0, 15, 30, 45, 60, 70],
         }));
         const g = signals.find(s => s.type === 'growth_warning');
-        expect(g!.message).toMatch(/~\d+ more message/);
+        expect(g!.message).toMatch(/~\d+ mensage/);
     });
 
-    it('uses singular "message" when estimated count is 1', () => {
+    it('uses singular "mensagem" when estimated count is 1', () => {
         // avg growth ~12%, contextPct = 89% → remaining = round(11/12) = 1
         const signals = analyzeContext(makeState({
             contextPct: 89,
@@ -156,7 +156,7 @@ describe('growth_warning signals', () => {
         }));
         const g = signals.find(s => s.type === 'growth_warning');
         if (g) {
-            const isCorrectPlural = g.message.includes('~1 more message.') || g.message.includes('more messages.');
+            const isCorrectPlural = g.message.includes('~1 mensagem.') || g.message.includes('mensagens.');
             expect(isCorrectPlural).toBe(true);
         }
     });
@@ -167,7 +167,7 @@ describe('growth_warning signals', () => {
             contextHistory: [80, 95, 102],
         }));
         const g = signals.find(s => s.type === 'growth_warning');
-        if (g) expect(g.message).toMatch(/~0 more messages/);
+        if (g) expect(g.message).toMatch(/~0 mensagens/);
     });
 });
 

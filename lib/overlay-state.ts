@@ -21,6 +21,8 @@ export interface OverlayState {
     lastRequest: {
         inputTokens: number;
         outputTokens: number;
+        cacheCreationInputTokens?: number;
+        cacheReadInputTokens?: number;
         model: string;
         cost: number | null;
     } | null;
@@ -81,6 +83,43 @@ export const INITIAL_STATE: Readonly<OverlayState> = {
 };
 
 
+const LONG_CONTEXT_ONLY = { applyLongContextTier: true } as const;
+
+function calcRequestCost(
+    inputTokens: number,
+    outputTokens: number,
+    model: string,
+    cacheCreationInputTokens?: number,
+    cacheReadInputTokens?: number,
+): number | null {
+    if (!cacheCreationInputTokens && !cacheReadInputTokens) {
+        return calculateCost(inputTokens, outputTokens, model, LONG_CONTEXT_ONLY);
+    }
+    return calculateCost(inputTokens, outputTokens, model, {
+        cacheCreationInputTokens: cacheCreationInputTokens ?? 0,
+        cacheReadInputTokens: cacheReadInputTokens ?? 0,
+        applyLongContextTier: true,
+    });
+}
+
+function buildLastRequest(
+    inputTokens: number,
+    outputTokens: number,
+    model: string,
+    cacheCreationInputTokens?: number,
+    cacheReadInputTokens?: number,
+): NonNullable<OverlayState['lastRequest']> {
+    const req: NonNullable<OverlayState['lastRequest']> = {
+        inputTokens,
+        outputTokens,
+        model,
+        cost: calcRequestCost(inputTokens, outputTokens, model, cacheCreationInputTokens, cacheReadInputTokens),
+    };
+    if (cacheCreationInputTokens) req.cacheCreationInputTokens = cacheCreationInputTokens;
+    if (cacheReadInputTokens) req.cacheReadInputTokens = cacheReadInputTokens;
+    return req;
+}
+
 /** Handles TOKEN_BATCH: live update during stream. Clears any prior health warning.
  *  Does NOT update contextPct: inject.ts only captures the user's latest message
  *  tokens (not the full conversation context), so per-message contextPct is near-zero.
@@ -97,16 +136,13 @@ export function applyTokenBatch(
 ): OverlayState {
     return {
         ...state,
-        lastRequest: {
-            inputTokens: payload.inputTokens,
-            outputTokens: payload.outputTokens,
-            model: payload.model,
-            cost: calculateCost(payload.inputTokens, payload.outputTokens, payload.model, {
-                cacheCreationInputTokens: payload.cacheCreationInputTokens ?? 0,
-                cacheReadInputTokens: payload.cacheReadInputTokens ?? 0,
-                applyLongContextTier: true,
-            }),
-        },
+        lastRequest: buildLastRequest(
+            payload.inputTokens,
+            payload.outputTokens,
+            payload.model,
+            payload.cacheCreationInputTokens,
+            payload.cacheReadInputTokens,
+        ),
         healthBroken: null,
         streaming: true,
     };
@@ -125,16 +161,13 @@ export function applyStreamComplete(
 ): OverlayState {
     return {
         ...state,
-        lastRequest: {
-            inputTokens: payload.inputTokens,
-            outputTokens: payload.outputTokens,
-            model: payload.model,
-            cost: calculateCost(payload.inputTokens, payload.outputTokens, payload.model, {
-                cacheCreationInputTokens: payload.cacheCreationInputTokens ?? 0,
-                cacheReadInputTokens: payload.cacheReadInputTokens ?? 0,
-                applyLongContextTier: true,
-            }),
-        },
+        lastRequest: buildLastRequest(
+            payload.inputTokens,
+            payload.outputTokens,
+            payload.model,
+            payload.cacheCreationInputTokens,
+            payload.cacheReadInputTokens,
+        ),
         streaming: false,
     };
 }
@@ -152,6 +185,8 @@ export function applyStorageResponse(
         lastRequest: {
             inputTokens: tabState.inputTokens,
             outputTokens: tabState.outputTokens,
+            ...(tabState.cacheCreationInputTokens ? { cacheCreationInputTokens: tabState.cacheCreationInputTokens } : {}),
+            ...(tabState.cacheReadInputTokens ? { cacheReadInputTokens: tabState.cacheReadInputTokens } : {}),
             model: tabState.model,
             cost: calculateCost(tabState.inputTokens, tabState.outputTokens, tabState.model, {
                 cacheCreationInputTokens: tabState.cacheCreationInputTokens ?? 0,

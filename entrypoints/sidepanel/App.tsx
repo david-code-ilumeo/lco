@@ -133,7 +133,7 @@ export default function App() {
                 <ConversationList conversations={conversations} budget={budget} />
             </CollapsibleSection>
 
-            <FeedbackWidget />
+            {/*   <FeedbackWidget /> */}
 
             {/* Drawer renders inside the same root so it inherits the panel's
                 CSS scope. <dialog> handles its own portal-like overlay; we

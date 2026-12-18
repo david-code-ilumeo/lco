@@ -357,7 +357,7 @@ describe('context-window projection', () => {
             hasPdf: true,
         }));
         expect(r!.contextOverrunWarning).not.toBeNull();
-        expect(r!.contextOverrunWarning).toContain('exceeds');
+        expect(r!.contextOverrunWarning).toContain('excede');
         expect(r!.contextOverrunWarning).toContain('1000k');
     });
 
@@ -374,8 +374,8 @@ describe('context-window projection', () => {
             hasPdf: true,
         }));
         expect(r!.contextOverrunWarning).not.toBeNull();
-        expect(r!.contextOverrunWarning).toContain('would fill');
-        expect(r!.contextOverrunWarning).toContain('splitting');
+        expect(r!.contextOverrunWarning).toContain('preencheria');
+        expect(r!.contextOverrunWarning).toContain('dividir');
     });
 
     it('no warning when projection is comfortably under 90%', () => {
